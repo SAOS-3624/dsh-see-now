@@ -76,6 +76,14 @@ function srcOf(args) {
   // `source:"portal"` 是 Linux 采集的调试别名（不写进工具说明，省常驻 token）：
   // 语义和 `source:"screen"` 完全一样，只是把引擎钉死在 portal、不再自动探测。
   if (kind === 'portal') return { src: { kind: 'screen', engine: 'portal' } };
+  if (kind === 'rtmp') {
+    const { port = 19350, url } = args;
+    if (!Number.isInteger(port) || port < 1024 || port > 65535
+      || url !== undefined || args.region != null) {
+      return { src: null, error: 'RTMP 只接受本机监听端口（1024–65535），不接受 URL 或区域。', reason: 'bad-rtmp' };
+    }
+    return { src: { kind, listen: true, url: `rtmp://127.0.0.1:${port}/live/see-now` } };
+  }
   const src = kind ? { kind } : null;
   if (src && kind === 'file') {
     const bad = filePathError(args.path);

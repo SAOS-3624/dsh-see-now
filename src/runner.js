@@ -855,9 +855,11 @@ export function createRunner({
      * 挡在前面会让"开始看"从 0.4 秒变成一个明显能感觉到的卡顿。
      * 起不来只是没字幕 —— 记一条日志，看画面照旧。
      */
-    listener.start()
-      .then((r) => { if (!r.ok) log(`听声音没开：${r.reason}`); })
-      .catch((e) => log(`听声音没开：${e?.message ?? e}`));
+    if (s.kind !== 'rtmp') {
+      listener.start()
+        .then((r) => { if (!r.ok) log(`听声音没开：${r.reason}`); })
+        .catch((e) => log(`听声音没开：${e?.message ?? e}`));
+    }
     // macOS 没给屏幕录制权限时，采集本身是"成功"的，只是画面全黑 ——
     // 探针已经试出来了，这里把它带回去，让模型（和用户）知道该去系统设置，而不是以为插件坏了。
     const warning = s.kind === 'screen' ? screenEngineWarning() : null;
@@ -1430,7 +1432,9 @@ export function createRunner({
         notePending: Boolean(pendingNote),
         // 听声音的状态。"它好像没听见台词"时第一个要看的就是它：
         // enabled=false 的 reason 会直接说是缺服务、缺 Python、还是抓不到回环设备
-        listen: listener.state(),
+        listen: source?.kind === 'rtmp'
+          ? { ...listener.state(), enabled: false, reason: 'rtmp-video-only' }
+          : listener.state(),
       };
     },
   };

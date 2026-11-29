@@ -254,6 +254,7 @@ export function captureArgs({
       ? source.pixelFormat
       : (platform === 'darwin' && source?.kind === 'screen' ? cachedFormat : null),
   }));
+  if (source?.kind === 'rtmp') args.push('-map', '0:v:0');
   args.push('-an', '-sn');
 
   const filters = [];
