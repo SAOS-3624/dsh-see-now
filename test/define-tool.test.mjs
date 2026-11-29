@@ -13,6 +13,15 @@ import { seeNowToolSpec, TOOL_NAME } from '../src/tool-spec.js';
 
 // ---- author spec 的编译规则（照抄宿主 runSchemaCompiler 的语义）----
 
+test('RTMP port uses the DSH author schema DSL rather than JSON Schema bounds', () => {
+  // DSH Desktop rejects minimum/maximum before it can register the tool.
+  // The endpoint parser enforces the port range (see obs-rtmp.test.mjs).
+  const port = seeNowToolSpec().parameters.port;
+  assert.equal(port.type, 'integer');
+  assert.equal(Object.hasOwn(port, 'minimum'), false);
+  assert.equal(Object.hasOwn(port, 'maximum'), false);
+});
+
 test('type:"json" 退化成注解，不产生 type:"json"', () => {
   const tool = defineToolCompat({
     name: 't', description: 'd', parameters: {},

@@ -132,9 +132,7 @@ export function seeNowToolSpec() {
       },
       port: {
         type: 'integer',
-        minimum: 1024,
-        maximum: 65535,
-        description: 'With source:"rtmp": loopback listener port (default 19350).',
+        description: 'RTMP loopback port: 1024–65535 (default 19350).',
       },
       path: {
         type: 'string',
