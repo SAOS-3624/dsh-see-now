@@ -1377,6 +1377,18 @@ async function registerAll(ctx) {
               meta: { ok: false, reason: 'file-ended', path: r.path ?? null },
             };
           }
+          if (r.reason.startsWith('rtmp-')) {
+            if (r.reason === 'rtmp-source-active') return {
+              text: '已有采集正在运行。请先停止，再显式选择新的来源或 RTMP 端口。',
+              meta: { ok: false, reason: r.reason },
+            };
+            const msg = r.reason === 'rtmp-waiting' ? '正在等待本机 OBS 推流，尚未收到视频帧。'
+              : r.reason === 'rtmp-disconnected' ? 'OBS 视频推流已断开。'
+                : r.reason === 'rtmp-failed' ? 'RTMP 接收失败，未收到视频帧。' : 'RTMP 接收已停止。';
+            return { text: `${msg}${r.reason === 'rtmp-failed' && r.error ? `\n${r.error}` : ''}\n不会自动切换到整屏。`
+              + (r.reason === 'rtmp-waiting' ? '' : '要重新监听，请显式选择 `source:"rtmp"`。'),
+            meta: { ok: false, reason: r.reason, waited: +r.waited.toFixed(1) } };
+          }
           if (r.reason === 'cancelled') {
             return {
               text: '这一轮被取消了（用户按了停止，或者调用超时），等待已经结束。\n'
@@ -1496,6 +1508,10 @@ async function registerAll(ctx) {
         const built = srcOf(args);
         if (built.error) return { text: built.error, meta: { ok: false, reason: built.reason ?? 'bad-region' } };
         const r = await runner.start({ src: built.src ?? { kind: 'screen' } });
+        if (r.blocked === 'rtmp-source-active') return {
+          text: '已有采集正在运行。请先停止，再显式选择新的来源或 RTMP 端口。',
+          meta: { ok: false, reason: r.blocked },
+        };
         /**
          * `meta` **只能回纯量**。
          *
@@ -1505,7 +1521,9 @@ async function registerAll(ctx) {
          * `stop` 一直是 `{ok:true}`，只有这里漏了，所以按白名单挑字段。
          */
         return {
-          text: r.already ? '已经在看了。'
+          text: r.source.kind === 'rtmp'
+            ? `本机 RTMP：${r.source.url}（${runner.status().rtmpState === 'receiving' ? '正在接收视频' : '等待 OBS 推流'}）。`
+            : r.already ? '已经在看了。'
             : `开始看 ${r.source.kind}（引擎 ${r.engine}）${r.warning ? `。⚠️ ${r.warning}` : '。'}`,
           meta: {
             ok: true,
@@ -1692,6 +1710,7 @@ async function registerAll(ctx) {
             ? `在看 ${s.source?.kind}${s.source?.engine === 'portal' ? '/portal' : ''} @${s.size?.[0]}×${s.size?.[1]}（${s.quality}，${s.since}s，收到 ${s.frames} 帧，留帧 ${s.stats?.kept ?? 0}，出图 ${s.stats?.sheets ?? 0}）`
               + `${s.lastError ? `\n⚠ ${s.lastError}` : ''}`
             : `没在采集（${s.idleSec}s 前停的）${s.lastError ? `\n⚠ ${s.lastError}` : ''}`)
+            + (s.rtmpState ? `\nOBS RTMP：${({ waiting: '等待推流', receiving: '正在接收视频', disconnected: '推流已断开', failed: '接收失败', stopped: '已停止' })[s.rtmpState]}` : '')
             // 循环状态单独一行：**"模型答一句就停"时第一个要看的就是它**
             + `\n循环：${loopLine(lp)}`
             // 队列：手上有没有攒着没取走的图 —— `pending` 一直是 1 时模型不会收到新图，只会一直被叫

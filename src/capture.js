@@ -242,7 +242,9 @@ export function captureArgs({
   if (fast) {
     // `-fflags nobuffer` 只对**直播式**输入有意义，而且它会把 `-re` 的文件回放直接堵死
     // （实测：加上它、配上 -re，4 秒一个字节都不出；去掉立刻 57MB）。
-    if (source?.kind !== 'file') args.push('-fflags', 'nobuffer');
+    // RTMP/FLV probing can consume the initial video packets; keep them for decoding.
+    if (source?.kind !== 'file' && source?.kind !== 'rtmp') args.push('-fflags', 'nobuffer');
+    if (source?.kind === 'rtmp') args.push('-analyzeduration', '500000', '-probesize', '32768');
     args.push('-flags', 'low_delay');
     if (source?.kind === 'obs' || source?.kind === 'camera') {
       args.push('-probesize', '32', '-analyzeduration', '0');
