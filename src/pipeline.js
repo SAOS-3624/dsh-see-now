@@ -17,12 +17,13 @@
  *    只数切点会让档位永远 1 档、一张图只放 4 帧。见 tiers.js 的推导。
  */
 
-import { BAR_WINDOW, SCAN_H, SCAN_W, bgBorderChanged, bgKeep, createScorer, scorePair } from './cuts.js';
+import { BAR_WINDOW, SCAN_H, SCAN_W, bgBorderChanged, bgKeep, createScorer, estimateScroll, estimateTranslation, scorePair } from './cuts.js';
 import { createTiers, applyStrategy } from './tiers.js';
 import { packTiers, toRects, splitOneBin } from './pack.js';
 import { composePacked, lay, drawAudioStrip, stripHeight } from './sheet.js';
 import { encodePng } from './png.js';
 import { gridRects } from './layout.js';
+import { createMotionDetail } from './motion-detail.js';
 
 export const DEFAULTS = Object.freeze({
   // 798 而不是 800：宽度向下对齐 42（patch 格），面积只少 0.25%，每张省 11 token。
@@ -116,6 +117,8 @@ export const DEFAULTS = Object.freeze({
   cutMcRadius: 4,
   cutMcAbs: 60,
   cutMcMinScore: 6,
+  trackMotion: true, // 关掉可离线对照旧的切镜和留帧行为。
+  motionDetail: false,
   /** 尖峰切点也要有 mc 覆盖，避免在真切换前 0.4s 的过渡帧先切一刀；0=不查。 */
   cutSpikeMcAbs: 20,
 
@@ -454,6 +457,10 @@ export function createPipeline(opts = {}) {
   let lastScore = null;
   let acc = 0;                 // 积分累加
   let lastCut = -Infinity;
+  let lastMotion = -Infinity;
+  let nextMotionProbe = -Infinity;
+  const newMotionDetail = () => createMotionDetail(width, height);
+  let motionDetail = o.motionDetail && o.maxFrames !== 1 ? newMotionDetail() : null;
   let lastBound = -Infinity;
   /** 近期"出帧间隔"的滑动平均（按节奏自适应兜底用） */
   let gapEwma = 0;
@@ -479,7 +486,7 @@ export function createPipeline(opts = {}) {
   const log = [];
 
   const stats = {
-    frames: 0, kept: 0, cuts: 0, marks: 0, floors: 0, dupSkipped: 0,
+    frames: 0, kept: 0, cuts: 0, marks: 0, scrolls: 0, floors: 0, dupSkipped: 0,
     sheets: 0,
     /**
      * 留下的帧落在哪些档位：`{1: 3, 3: 12}`。
@@ -572,7 +579,9 @@ export function createPipeline(opts = {}) {
     // cut / floor 不过这道闸：切点本来就是新画面，floor 是兜底不能吞。
     let dup = null;
     if (lastKeptHsv && entry.hsv) dup = scorePair(lastKeptHsv, entry.hsv);
-    if (dup !== null && dup < o.dupMin && via !== 'cut' && via !== 'floor') {
+    // 新进入的文字可能只占画面一小部分。
+    const duplicateThreshold = via === 'scroll' ? Math.min(o.dupMin, 2) : o.dupMin;
+    if (dup !== null && dup < duplicateThreshold && via !== 'cut' && via !== 'floor') {
       stats.dupSkipped += 1;
       return false;
     }
@@ -623,6 +632,7 @@ export function createPipeline(opts = {}) {
     stats.tierHist[tier] = (stats.tierHist[tier] ?? 0) + 1;
     if (via === 'cut') stats.cuts += 1;
     else if (via === 'mark') stats.marks += 1;
+    else if (via === 'scroll') stats.scrolls += 1;
     else if (via === 'floor') stats.floors += 1;
     // 一次性：留下第一帧就立刻发，不等判据
     if (o.oneShot && frames.length === 1) { o.oneShot = false; flush(entry.t, 'oneshot'); return true; }
@@ -799,6 +809,8 @@ export function createPipeline(opts = {}) {
       })),
       cells: crop.rects.map((r) => ({ px: r.px, py: r.py, pw: r.pw, ph: r.ph, tier: 1 })),
     };
+    const detail = motionDetail?.take(sheet.from, sheet.to);
+    if (detail) sheet.motion = detail;
     sheets.push(sheet);
     stats.sheets += 1;
     noteChange(sheet, batch);
@@ -853,7 +865,7 @@ export function createPipeline(opts = {}) {
 
     // 队列深度：模型没跟上时丢最旧的 —— 宁可丢老画面，不给模型看十几秒前的事
     if (o.queueDepth > 0 && sheets.length >= o.queueDepth) sheets.shift();
-    sheets.push({
+    const sheet = {
       at: t,
       // 入队时刻（墙钟）：攒批的"最老那张排了多久"靠它算（issue #77 第 4 条）
       queuedAt: Date.now(),
@@ -874,7 +886,10 @@ export function createPipeline(opts = {}) {
         t: +f.t.toFixed(2), tier: seq[i], level: f.level, via: f.via, wall: f.wall ?? null,
       })),
       cells: rects.map((r) => ({ px: r.px, py: r.py, pw: r.pw, ph: r.ph, tier: r.t })),
-    });
+    };
+    const detail = motionDetail?.take(sheet.from, sheet.to);
+    if (detail) sheet.motion = detail;
+    sheets.push(sheet);
     stats.sheets += 1;
     noteChange(sheets[sheets.length - 1], used);
     return sheets[sheets.length - 1];
@@ -980,7 +995,7 @@ export function createPipeline(opts = {}) {
 
   function decide(entry, nextScore, nextMc = null, future = null) {
     const s = entry.score;
-    if (s === null) { keep(entry, 'start'); return; }
+    if (s === null) { motionDetail?.observe(entry); keep(entry, 'start'); return; }
 
     const px = entry.prev ?? 0;
     const nx = nextScore ?? 0;
@@ -1057,17 +1072,36 @@ export function createPipeline(opts = {}) {
         || (!lowFuture && gone(rk))
         || (s >= o.cutFutureMinScore && stillForeground(entry));
     }
-    if (entry.t - lastCut >= o.cutMinGap
-      && !fgMotion
-      && !futureFg
-      && (mcCut || (s >= o.cutAbs && (spike || step)) || isolated)) {
+    const cutCandidate = !fgMotion && !futureFg && (mcCut || (s >= o.cutAbs && (spike || step)) || isolated);
+    // 纯文字滚动的分数往往达不到切镜门槛，这类变化用较低的频率检查。
+    const scrollCandidate = s >= 3 && entry.t >= nextMotionProbe;
+    let motion = null;
+    if (o.trackMotion && entry.prevHsv && (cutCandidate || scrollCandidate)) {
+      motion = estimateTranslation(entry.prevHsv, entry.hsv, o.mcTau)
+        ?? estimateScroll(entry.prevBuf, entry.buf, width, height, o.mcTau);
+      if (motion) lastMotion = entry.t;
+      // 没找到时尽快换一对帧，避免缩放后的字边刚好错过采样。
+      nextMotionProbe = entry.t + (motion ? 0.25 : 0.125);
+    }
+    // 对齐只用于评分，keep 始终收到原始 RGB 帧。
+    if (cutCandidate && !motion && entry.t - lastCut >= o.cutMinGap) {
+      motionDetail?.cut();
+      lastMotion = -Infinity;
       lastCut = entry.t;
-      acc = 0;                      // 切点之后重新攒（那一帧的分属于跨刀，不算运动）
+      acc = 0;                    // 跨切点的变化不累入运动量
       keep(entry, 'cut');
       return;
     }
+    if (motion) motionDetail?.cut();
+    else motionDetail?.observe(entry);
 
     acc += s;
+    // 用已有的下一帧确认停稳。单独记为 scroll，让积分帧继续由积分门槛决定。
+    const settled = entry.t - lastMotion <= 0.75 && s <= 2 && nextScore !== null && nextScore <= 2;
+    if (settled && entry.t - lastBound >= o.markMinGap) {
+      lastMotion = -Infinity;
+      if (keep(entry, 'scroll')) return;
+    }
     if (acc >= integralNeed() && entry.t - lastBound >= o.markMinGap) {
       // 只有**真的录进去**才清零。被去重挡掉时保留累积值 —— 否则这一段的运动量
       // 白攒了，下一个采样点要重新等一整轮（实测会让出帧间隔凭空翻倍）。
@@ -1089,6 +1123,15 @@ export function createPipeline(opts = {}) {
   }
 
   return {
+    setMotionDetail(enabled) {
+      if (o.maxFrames === 1) return;
+      if (enabled) motionDetail ??= newMotionDetail();
+      else if (motionDetail) {
+        motionDetail = null;
+        for (const sheet of sheets) delete sheet.motion;
+      }
+    },
+
     /** 喂一帧。`buf` 必须是 width*height*3 的 rgb24。 */
     push({ t, buf }) {
       stats.frames += 1;
@@ -1100,6 +1143,7 @@ export function createPipeline(opts = {}) {
       // 对齐只能靠同一个时钟 —— `t` 是"第几秒"，掉帧就漂，不能拿来对字幕。
       const entry = {
         t, buf, score: s, raw: r.rawScore, gain: r.gain, bar: r.barFrac, mc: r.mcScore, mcBox: r.mcBox, mcRect: r.mcRect, mcFill: r.mcFill, mcSpanY: r.mcSpanY, activeY: r.activeY, guardY: r.guardY, bg: r.bgScore, bgStable: r.bgStable, bgChanged: r.bgChanged, bgModel: r.bgModel, futureModel: r.futureModel, prevHsv: r.prevHsv, prev: lastScore, hsv: Float32Array.from(r.hsv), wall: Date.now(),
+        prevBuf: o.trackMotion ? lastSeen?.buf : null,
       };
       lastSeen = entry;
       lastScore = s;

@@ -1060,11 +1060,11 @@ export function createRunner({
      * 但换完只发一帧就把"现在是什么"给出去，不用再等攒满一张。
      *
      * @param {{seconds?:number, minFrames?:number, src?:object, quality?:string, opts?:object,
-     *          signal?:AbortSignal|null, eagerMs?:number}} o
+     *          signal?:AbortSignal|null, eagerMs?:number, motionDetail?:boolean}} o
      * @returns {Promise<{ok:boolean, reason?:string, sheet?:object, waited:number}>}
      */
     async watch({
-      seconds = 300, minFrames = 1, src: reqSrc = null, quality: q = null, opts = {},
+      seconds = 300, minFrames = 1, src: reqSrc = null, quality: q = null, opts = {}, motionDetail = false,
       /**
        * 只看屏幕上的某一块：`{x,y,w,h}` 用这块，`null` 显式取消，`undefined` 不干预。
        *
@@ -1211,6 +1211,8 @@ export function createRunner({
             quality: q,
           });
         } else if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+        pipeline?.setMotionDetail(motionDetail);
+        if (!motionDetail && reserved) delete reserved.sheet.motion;
 
         // 真要阻塞了才支窗（第一次起进程 ~1.5s，之后是空操作）
         const win = await ensureWindow();
@@ -1272,7 +1274,7 @@ export function createRunner({
            * 只在冷启动生效：管温着的时候再 eager，就退化成"每帧一张图"了。
            * **插话优先**：这 3 秒里用户说话了，就按插话走（体感上他是在追问）。
            */
-          if (cold && minFrames <= 1 && eagerMs > 0) {
+          if (cold && minFrames <= 1 && eagerMs > 0 && !motionDetail) {
             const eagerUntil = Date.now() + eagerMs;
             while (Date.now() < eagerUntil && !signal?.aborted) {
               const said = pollUser();

@@ -142,6 +142,10 @@ export function seeNowToolSpec() {
         type: 'boolean',
         description: 'With source:"file": replay at 1x speed instead of as fast as ffmpeg can decode.',
       },
+      motionDetail: {
+        type: 'boolean',
+        description: 'Watch: add four ordered frames when local motion is detected; off by default.',
+      },
       pace: {
         type: 'string',
         description: '"calm" | "normal"（默认）| "dense" | "game-economic" —— 控制**多久算换一次画面、多久叫醒你一次**。\n'

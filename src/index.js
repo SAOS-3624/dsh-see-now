@@ -481,6 +481,17 @@ async function attachAndReturn(ctx, sheets, extra = {}, { sessionId = null } = {
       name: `see-now-${Date.now()}${list.length > 1 ? `-${refs.length + 1}` : ''}.png`,
     }));
   }
+  const motion = [];
+  for (const sheet of list) {
+    if (!sheet.motion) continue;
+    const { png, times } = sheet.motion;
+    refs.push(await svc.saveImage.call(svc, {
+      data: png, mediaType: 'image/png', name: `see-now-motion-${Date.now()}-${refs.length + 1}.png`,
+    }));
+    motion.push({ image: refs.length, times, bytes: png.length });
+  }
+  const motionText = motion.map(({ image, times }) =>
+    `附件 ${image} 是动作补帧，四格按左上、右上、左下、右下排列（${times.map((t) => `${t.toFixed(2)}s`).join('、')}）。`).join('\n');
   // `say` 是给清单用的，不进 meta —— 那是整段话，塞进 meta 只会让返回值翻倍
   const { say: said, ...meta } = extra;
   // 图已经交给宿主了，顺手看要不要省略老的（异步、不阻塞、失败只记日志）
@@ -491,7 +502,7 @@ async function attachAndReturn(ctx, sheets, extra = {}, { sessionId = null } = {
     images: refs,
     text: list
       .map((s, i) => sheetText(s, { ...extra, order: list.length > 1 ? { i: i + 1, n: list.length } : null }))
-      .join('\n\n'),
+      .join('\n\n') + (motionText ? `\n\n${motionText}` : ''),
     meta: {
       ...meta,
       said: said ? String(said).slice(0, 200) : null,
@@ -504,7 +515,8 @@ async function attachAndReturn(ctx, sheets, extra = {}, { sessionId = null } = {
       to: +last.to.toFixed(2),
       fill: +first.fill.toFixed(3),
       why: first.why,
-      bytes: list.reduce((n, s) => n + s.png.length, 0),
+      bytes: list.reduce((n, s) => n + s.png.length, 0) + motion.reduce((n, detail) => n + detail.bytes, 0),
+      ...(motion.length ? { motion } : {}),
     },
   };
 }
@@ -1365,6 +1377,7 @@ async function registerAll(ctx) {
         const r = await runner.watch({
           seconds,
           minFrames,
+          motionDetail: args.motionDetail === true && !sceneMode,
           src,
           // 存下来的那块（undefined = 这次没提，保持原样；null = 显式取消）
           region: regionOff ? null : stickyRegion,
