@@ -7,8 +7,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
-import { CAPTURE_HINTS, captureErrorInfo } from '../src/capture.js';
+import { CAPTURE_HINTS, captureErrorInfo, spawnFrames } from '../src/capture.js';
 
 const errWith = (message, extra = {}) => Object.assign(new Error(message), extra);
 
@@ -16,6 +18,19 @@ test('ffmpeg 不在 PATH（ENOENT / spawn ENOENT）→ dependency-missing', () =
   assert.equal(captureErrorInfo(errWith('spawn ffmpeg ENOENT', { code: 'ENOENT' }), 'spawn').category,
     'dependency-missing');
   assert.equal(captureErrorInfo(errWith('找不到 FFmpeg'), 'spawn').category, 'dependency-missing');
+});
+
+test('停止未启动的 FFmpeg 不发送信号，并保留启动错误', async (t) => {
+  const kill = t.mock.method(ChildProcess.prototype, 'kill', () => false);
+  const capture = spawnFrames({
+    source: { kind: 'file', path: 'unused.mp4' },
+    width: 64, height: 36, fps: 12,
+    ffmpegPath: `missing-ffmpeg-${randomUUID()}`,
+  });
+  capture.stop();
+  await assert.rejects(capture.done, { code: 'ENOENT' });
+  capture.stop();
+  assert.equal(kill.mock.callCount(), 0);
 });
 
 test('errno 0 的 spawn 失败不算没装（不能只看 code）', () => {

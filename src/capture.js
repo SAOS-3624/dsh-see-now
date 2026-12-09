@@ -80,6 +80,13 @@ import { spawn } from 'node:child_process';
 
 import { missingFfmpegHint } from './binaries.js';
 
+function stopFfmpeg(child) {
+  // spawn 失败时没有有效 PID。部分 Node/libuv 组合会把这时的 kill 发给整个进程组。
+  if (!Number.isInteger(child.pid) || child.pid <= 0 || child.killed
+    || child.exitCode !== null || child.signalCode !== null) return;
+  try { child.kill('SIGKILL'); } catch { /* 已经没了 */ }
+}
+
 /** macOS 上屏幕设备的默认名字。`-list_devices` 里它永远是英文，相机才是本地化的。 */
 export const DEFAULT_SCREEN_DEVICE = 'Capture screen 0';
 
@@ -423,7 +430,7 @@ export function captureArgs({
     },
     get paused() { return paused; },
     stop() {
-      try { child.kill('SIGKILL'); } catch { /* 已经没了 */ }
+      stopFfmpeg(child);
     },
   };
 }
@@ -535,7 +542,7 @@ function grabOneFrame({ ffmpegPath, fps, width, height, pixelFormat, timeoutMs }
     const finish = () => {
       if (settled) return;
       settled = true;
-      try { child.kill('SIGKILL'); } catch { /* 已经没了 */ }
+      stopFfmpeg(child);
       resolve({ got: buf.length >= need, buf: buf.subarray(0, need) });
     };
     const timer = setTimeout(finish, timeoutMs);
@@ -606,7 +613,7 @@ function probeDdagrab({ ffmpegPath, fps, timeoutMs }) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try { child.kill('SIGKILL'); } catch { /* 已经没了 */ }
+      stopFfmpeg(child);
       resolve({ ok, stderr });
     }
     child.stdout.on('data', (d) => {
