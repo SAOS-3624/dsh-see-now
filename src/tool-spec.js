@@ -90,7 +90,7 @@ export function seeNowToolSpec() {
     parameters: {
       action: {
         type: 'string',
-        description: 'watch (default) | peek | start | stop | status | window | region | offload | help '
+        description: 'watch (default) | peek | latest | start | stop | status | window | region | offload | help '
           + '| pause | resume | seek | configure',
       },
       trigger: {

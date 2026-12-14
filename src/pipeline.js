@@ -472,6 +472,15 @@ export function createPipeline(opts = {}) {
   let frames = [];             // 本张待发
   let sheets = [];
   /**
+   * 最近**交付出去**的那一张（`take()` 取走的）。
+   *
+   * `peek` / `watch` 的语义是"取走即清"，图一交出去队列里就没有它了。
+   * 但"我刚才给你的那张是什么"是自检/回归里最常问的一句（issue #83）——
+   * 没有这条引用，调用方只能重新等一张更新（甚至更旧的）图。
+   * 只留引用不留副本：PNG Buffer 原样共享，不额外吃内存。
+   */
+  let lastTaken = null;
+  /**
    * 切点时刻（相对秒）。只在图上画刻度用 —— `log` 里也有，但那个是离线标定用的全量记录，
    * 长期跑会一直涨；这里只留切点，几百个顶天了。
    */
@@ -1242,7 +1251,25 @@ export function createPipeline(opts = {}) {
 
     /** 取走队列里最老的一张（阻塞语义由调用方实现）。 */
     take() {
-      return sheets.shift() ?? null;
+      const sheet = sheets.shift() ?? null;
+      if (sheet) lastTaken = sheet;
+      return sheet;
+    },
+
+    /**
+     * **手上最新的那张，不管它是排队中还是已经交付过**（issue #83）。
+     *
+     * 和 `peek()` 的区别：`peek()` 是"取走队列里最老的"，这条是"看着最新的一张"——
+     * 不弹出、不改队列、不参与唤醒评分。自检场景要的是"给我一张能看的图，我不在乎它有多旧"，
+     * 所以队列空的时候也要能拿到刚交付的那张，而不是回一句"手上还没有画面"。
+     */
+    latest() {
+      const queued = sheets[sheets.length - 1] ?? null;
+      if (!queued) return lastTaken;
+      if (!lastTaken) return queued;
+      const qa = Number(queued.queuedAt) || 0;
+      const ta = Number(lastTaken.queuedAt) || 0;
+      return qa >= ta ? queued : lastTaken;
     },
 
     /**

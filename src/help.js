@@ -30,7 +30,7 @@ export const SEE_NOW_HELP = [
   '一次 `watch`、问一句"这屏幕上是什么"，永远是自己看更划算 —— 差两个数量级。',
   '',
   '## action',
-  '`watch`（默认）/ `peek` / `start` / `stop` / `status` / `window` / `region` / `offload` / `help`；',
+  '`watch`（默认）/ `peek` / `latest` / `start` / `stop` / `status` / `window` / `region` / `offload` / `help`；',
   '文件源另有四个播放控制：`pause` / `resume` / `seek` / `configure`（非文件源会回 `not-file`）。',
   '`start` 很少需要：第一次 `watch` 会自动开采集。',
   '`status` 里各行的意思：',

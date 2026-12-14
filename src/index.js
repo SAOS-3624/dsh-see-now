@@ -1554,6 +1554,44 @@ async function registerAll(ctx) {
         return await attachAndReturn(ctx, s, { looping: Boolean(lp) && !lp.stopped() }, { sessionId: callerSessionOf(run) });
       }
 
+      if (action === 'latest') {
+        /**
+         * **自检入口**：立刻给手上最新的一张，哪怕它是几秒前已经交付过的（issue #83）。
+         *
+         * 和 `peek` 的三条硬区别，别改：
+         *   1. 不吃队列、不碰预留 —— 取了这一张，正常路径的下一张 `peek` 还是那一张；
+         *   2. 不写 `lastSaw`、不进唤醒评分 —— 低分帧经这条路过一遍，不能把"没变化"教成"变了"；
+         *   3. 明确回报 `stale` / `ageMs` —— 调用方必须知道自己在看几秒前的画面，
+         *      否则"这句话到底显示没有"这种核对会被旧图糊过去。
+         */
+        if (!runner.enabled()) {
+          return {
+            text: '用户关掉了「屏幕读取」总开关，现在没有画面可给。\n'
+              + '**别重试** —— 只有用户自己能打开（设置页的开关 / `/seenow on`）。',
+            meta: { ok: false, reason: 'disabled-by-user', enabled: false },
+          };
+        }
+        const s = runner.latest();
+        if (!s) {
+          return {
+            text: '一张图都还没有（刚开窗，或还没攒够第一张）。\n'
+              + '先调 `see_now({action:"watch", timeoutSec:15})` 等一张出来，之后这条 `latest` 就能立刻给图了。',
+            meta: { ok: false, reason: 'no-sheet', stale: false },
+          };
+        }
+        const ageMs = s.ageMs;
+        const ageSec = ageMs === null ? null : +(ageMs / 1000).toFixed(1);
+        const out = await attachAndReturn(ctx, [s], {}, { sessionId: callerSessionOf(run) });
+        return {
+          ...out,
+          text: `${out.text}\n\n---\n**这是手上最新的一张${ageSec === null ? '' : `，${ageSec} 秒前出的`}**`
+            + `${ageSec !== null && ageSec > 2 ? '（已经交付过）' : ''}。\n`
+            + '`latest` 只回看、不推进：它不唤醒你、不改「最后一帧」记录，'
+            + '要看此刻仍然是 `peek`（取不到才说明真的没新画面）。',
+          meta: { ...out.meta, stale: true, ageMs },
+        };
+      }
+
       if (action === 'pause' || action === 'resume' || action === 'seek' || action === 'configure') {
         // 本地视频回放控制。屏幕和摄像头源会被明确拒绝（不假装成功）。
         const r = action === 'seek' ? await runner.seek(args.position)
@@ -1870,7 +1908,7 @@ async function registerAll(ctx) {
         };
       }
 
-      return { text: `未知 action: ${action}（可用 watch / peek / start / stop / status / window / region / offload / help）`, meta: { action } };
+      return { text: `未知 action: ${action}（可用 watch / peek / latest / start / stop / status / window / region / offload / help）`, meta: { action } };
     },
   };
 

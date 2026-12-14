@@ -1384,6 +1384,22 @@ export function createRunner({
     },
 
     /**
+     * **自检入口：手上最新的一张，不含"取走"语义**（issue #83）。
+     *
+     * 不弹队列、不碰预留、不写 `lastSaw`、不参与唤醒评分 —— 它只是"把我知道的那张图给你看"。
+     * 总开关关掉时仍然不给（用户关的是"别看我屏幕"，自检不能当后门）。
+     *
+     * @returns {object|null} 带 `ageMs` 的那张图；`null` = 一张都没有（刚开窗，还没出过图）
+     */
+    latest() {
+      if (!screenEnabled) return null;
+      const sheet = pipeline?.latest?.() ?? reserved?.sheet ?? null;
+      if (!sheet) return null;
+      const at = Number(sheet.queuedAt) || 0;
+      return at > 0 ? { ...sheet, ageMs: Math.max(0, Date.now() - at) } : { ...sheet, ageMs: null };
+    },
+
+    /**
      * **唤醒前占住这一张**（常驻循环专用，见 `reserved` 的注释）。
      *
      * `null` = 队列已经空了：这一张在叫醒之前就被取走了，**不该叫醒** ——
