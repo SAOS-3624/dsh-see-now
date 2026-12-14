@@ -117,7 +117,23 @@ export const DEFAULTS = Object.freeze({
   cutMcRadius: 4,
   cutMcAbs: 60,
   cutMcMinScore: 6,
-  trackMotion: true, // 关掉可离线对照旧的切镜和留帧行为。
+  /**
+   * 位移追踪（#85 的滚动 / 平移通路）。**默认关**。
+   *
+   * 2026-12-14 实测（不是拍脑袋）：拿 4 段真素材（`footage/*.mp4`）+ 一段合成滚动文字
+   * （2 px/帧、6 px/帧）跑同一条管线，`trackMotion` 开和关的 `kept / sheets / cuts /
+   * marks / dupSkipped / avgFill` **逐项完全相同**，`stats.scrolls` 一律 0 ——
+   * 也就是说这条通路在真素材上一次都没命中，开着只是白跑两次位移估计。
+   *
+   * 更要紧的是估计器本身还不准：把同一张合成图整体平移 2/3/4/6/12/20 px 喂给
+   * `estimateScroll()`，回来的是 `dy=24 / 23 / 22 / 20 / -12 / -20` ——
+   * 数值对不上，12px 还**变号**；1px 和 8px 直接返回 null。
+   *
+   * 所以默认必须关：`motionDetail` 一旦被打开，这些错位的 `dy` 会变成"补帧补在错位置"，
+   * 用户看到的是"图里多了一格莫名其妙的画面"，比不补更糟。
+   * **修 `estimateScroll` 之前不要把它翻回 true。**
+   */
+  trackMotion: false,
   motionDetail: false,
   /** 尖峰切点也要有 mc 覆盖，避免在真切换前 0.4s 的过渡帧先切一刀；0=不查。 */
   cutSpikeMcAbs: 20,

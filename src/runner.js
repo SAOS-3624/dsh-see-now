@@ -20,6 +20,7 @@
 import { spawnFrames, pickScreenEngine, screenEngineWarning } from './capture.js';
 import { spawnPortalFrames, resolvePython } from './portal-capture.js';
 import { startIndicator, stopIndicator, indicatorState } from './indicator.js';
+import { startIndicatorWin, stopIndicatorWin, indicatorWinState } from './indicator-win.js';
 import { createPipeline } from './pipeline.js';
 import { cellSize } from './layout.js';
 import { chatWatcherShared, enterChatWait } from './chat.js';
@@ -555,6 +556,7 @@ export function createRunner({
     indicatorStopTimer = setTimeout(() => {
       indicatorStopTimer = null;
       stopIndicator();
+      stopIndicatorWin();
     }, 2000);
     indicatorStopTimer.unref?.();
   }
@@ -781,6 +783,22 @@ export function createRunner({
         log(`指示框没起来（采集照旧，屏幕上不会有光晕）：${ind.reason}`);
       }
     }
+    /**
+     * Windows：区域采集时在采集矩形**外面**画四条边（内部一个像素都不涂）。
+     *
+     * 和 Linux 那套的区别：ddagrab 会把画在画面里的东西原样采进去，所以这边不加裁图，
+     * 而是靠"框在矩形的外沿"让帧里天生没有它。坐标换算全在 indicator-win 里：
+     * region 是逻辑像素、ddagrab 是物理像素，差一个 dpi/96（150% 就是 1.5）。
+     * 多屏 / 拿不到 DPI 时它自己拒绝并给原因 —— 画歪比不画更糟。
+     */
+    if (!portal && process.platform === 'win32' && s.region
+      && process.env.SEE_NOW_INDICATOR !== '0') {
+      const ind = await startIndicatorWin({
+        region: s.region, pythonPath: resolvePython(), log,
+      });
+      if (!ind.ok) log(`区域标识没画（采集照旧）：${ind.reason}`);
+    }
+
     /**
      * 热切换：只让 worker 换 gst 管线，不重开 portal 会话。
      * 会话握手是贵且脆的部分（授权 / 节点 / fd），换 crop/scale 没必要重来。
@@ -1474,6 +1492,8 @@ export function createRunner({
         window: { ok: windowState?.ok ?? null, reason: windowState?.reason ?? null, script: windowState?.from ?? null },
         // 屏幕上的指示框（贴边光晕 + 状态条）：在跑就报逻辑尺寸和边宽
         indicator: indicatorState(),
+        // Windows 的区域框（四条边画在采集区外面）：在跑就报物理矩形与缩放
+        indicatorWin: indicatorWinState(),
         // 采集流的真实尺寸（region 的坐标系）——模型量坐标时要看这个数
         stream: portalStream,
         // 有没有待领的说明（挂断那条）—— status 里看得见，才不会"明明写了没人读"

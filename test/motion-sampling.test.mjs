@@ -26,7 +26,14 @@ function grid(rgb, w = width, h = height) {
 
 function run(frames, options = {}) {
   const p = createPipeline({ width, height, fps, queueDepth: 0, audioStrip: false,
-    region: { w: width, h: height }, maxFrames: 1, ...options });
+    region: { w: width, h: height }, maxFrames: 1,
+    /**
+     * **必须显式打开**：`trackMotion` 的出厂值是 `false`（2026-12-14 改成默认关，
+     * 理由见 `pipeline.js` 里那段注释 —— 真素材上不命中，且 `estimateScroll` 在
+     * 文字类画面上会给出错位/变号的位移）。这个文件测的就是这条通路本身，
+     * 所以它自己负责把开关打开，不依赖默认值。
+     */
+    trackMotion: true, ...options });
   frames.forEach((buf, i) => p.push({ buf, t: i / fps }));
   return { ...p.finish(), log: p.log };
 }
