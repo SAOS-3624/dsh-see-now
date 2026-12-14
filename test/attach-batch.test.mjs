@@ -106,6 +106,19 @@ test('一张都没有：说清楚，不要假装有图', async () => {
   assert.ok(!out.images, '没图就不该有 images 字段');
 });
 
+test('补帧图附在主拼图之后，清单标出附件编号和时间', async () => {
+  const first = fakeSheet({ from: 1, to: 3 });
+  first.motion = { png: Buffer.alloc(48), times: [1, 1.33, 1.67, 2] };
+  const second = fakeSheet({ from: 4, to: 6 });
+  const ctx = fakeCtx();
+  const out = await attachAndReturn(ctx, [first, second]);
+  assert.deepEqual(ctx.saved, [first.png.length, second.png.length, 48]);
+  assert.equal(out.meta.bytes, first.png.length + second.png.length + 48);
+  assert.equal(out.meta.frames, 4);
+  assert.deepEqual(out.meta.motion, [{ image: 3, times: first.motion.times, bytes: 48 }]);
+  assert.match(out.text, /附件 3.*1\.00s、1\.33s、1\.67s、2\.00s/);
+});
+
 test('sheetText 单帧不写成区间', () => {
   const s = fakeSheet({ from: 12, to: 12, frames: 1 });
   const text = sheetText(s, {});

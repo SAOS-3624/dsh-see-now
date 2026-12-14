@@ -289,6 +289,130 @@ export function mcStats(prev, cur, { tau = 15, radius = 2 } = {}) {
   };
 }
 
+const TRANSLATION_RADIUS = 12;
+
+/** 在变化且有纹理的采样点上，找被多个画面区域支持的同一个位移。 */
+function supportedTranslation(prev, cur, width, height, offsets, diff, tau, stepX, stepY) {
+  const row = width * 3;
+  const anchors = [];
+  for (let y = 1; y < height - 1; y += stepY) {
+    for (let x = 1; x < width - 1; x += stepX) {
+      const p = y * row + x * 3;
+      // 静止工具栏和纯色背景能偶然对上很多位移，不能用它们投票。
+      if (diff(prev, cur, p, p) <= tau) continue;
+      if (diff(prev, prev, p, p + 3) <= tau && diff(prev, prev, p, p + row) <= tau) continue;
+      const quadrant = (x >= width / 2 ? 1 : 0) + (y >= height / 2 ? 2 : 0);
+      anchors.push({ x, y, p, quadrant });
+    }
+  }
+  const minMatches = Math.max(12, Math.ceil(anchors.length * 0.45));
+  if (anchors.length < minMatches) return null;
+
+  const candidates = [];
+  let best = null;
+  for (const { dx, dy } of offsets) {
+    const offset = dy * row + dx * 3;
+    let matches = 0;
+    let overlap = 0;
+    let quadrants = 0;
+    for (const { x, y, p, quadrant } of anchors) {
+      if (x + dx < 0 || x + dx >= width - 1 || y + dy < 0 || y + dy >= height - 1) continue;
+      overlap += 1;
+      const shifted = p + offset;
+      if (diff(prev, cur, p, shifted) <= tau
+        && diff(prev, cur, p + 3, shifted + 3) <= tau
+        && diff(prev, cur, p + row, shifted + row) <= tau) {
+        matches += 1;
+        quadrants |= 1 << quadrant;
+      }
+    }
+    // 至少三个象限要有对应，防止只移动一个局部物件就把真切镜压掉。
+    const remaining = quadrants & (quadrants - 1);
+    const spread = (remaining & (remaining - 1)) !== 0;
+    if (!spread || matches < minMatches || matches < overlap * 0.8) continue;
+    const candidate = { dx, dy, matches };
+    candidates.push(candidate);
+    if (!best || matches > best.matches) best = candidate;
+  }
+  if (!best) return null;
+  // 邻近一个采样单位的结果可以是同一个位移。离得远也一样强通常是重复纹理。
+  const ambiguous = candidates.some(({ dx, dy, matches }) => matches >= best.matches * 0.9
+    && Math.max(Math.abs(dx - best.dx), Math.abs(dy - best.dy)) > 1);
+  return ambiguous ? null : { dx: best.dx, dy: best.dy };
+}
+
+function* gridOffsets() {
+  for (let dy = -TRANSLATION_RADIUS; dy <= TRANSLATION_RADIUS; dy += 1) {
+    for (let dx = -TRANSLATION_RADIUS; dx <= TRANSLATION_RADIUS; dx += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) >= 2) yield { dx, dy };
+    }
+  }
+}
+
+export function estimateTranslation(prev, cur, tau = 15) {
+  return supportedTranslation(prev, cur, SCAN_W, SCAN_H, gridOffsets(), hsvDiff, tau, 2, 2);
+}
+
+function* scrollOffsets(width, height) {
+  const maxX = Math.floor(TRANSLATION_RADIUS * width / SCAN_W);
+  const maxY = Math.floor(TRANSLATION_RADIUS * height / SCAN_H);
+  for (let x = Math.max(2, Math.floor(width / SCAN_W)); x <= maxX; x += 1) {
+    yield { dx: x, dy: 0 };
+    yield { dx: -x, dy: 0 };
+  }
+  for (let y = Math.max(2, Math.floor(height / SCAN_H)); y <= maxY; y += 1) {
+    yield { dx: 0, dy: y };
+    yield { dx: 0, dy: -y };
+  }
+}
+
+function rgbDiff(a, b, pa, pb) {
+  return (Math.abs(a[pa] - b[pb]) + Math.abs(a[pa + 1] - b[pb + 1])
+    + Math.abs(a[pa + 2] - b[pb + 2])) / 3;
+}
+
+/** 滚动有时跨过半个网格。只在横纵轴上用稀疏 RGB 样点补查到像素级。 */
+export function estimateScroll(prev, cur, width, height, tau = 15) {
+  if (!prev) return null;
+  const stepX = Math.max(1, Math.floor(width / SCAN_W));
+  const stepY = Math.max(1, Math.floor(height / SCAN_H));
+  // 采集缩放会把部分像素的字边分摊到两行。三点纹理和全局一致性仍须同时通过。
+  const edgeTolerance = Math.min(45, tau * 3);
+  return supportedTranslation(prev, cur, width, height, scrollOffsets(width, height), rgbDiff, edgeTolerance, stepX, stepY);
+}
+
+/** 只确认局部纹理在移动，位移方向留给原始帧表达。 */
+export function hasLocalMotion(prev, cur) {
+  const row = SCAN_W * 3;
+  const patch = (a, b) => (hsvDiff(prev, cur, a, b)
+    + hsvDiff(prev, cur, a - 3, b - 3) + hsvDiff(prev, cur, a + 3, b + 3)
+    + hsvDiff(prev, cur, a - row, b - row) + hsvDiff(prev, cur, a + row, b + row)) / 5;
+  let changed = 0;
+  let matched = 0;
+  for (let y = 1; y < SCAN_H - 1; y += 2) {
+    for (let x = 1; x < SCAN_W - 1; x += 2) {
+      const p = y * row + x * 3;
+      if (hsvDiff(prev, cur, p) < 9) continue;
+      const still = patch(p, p);
+      if (still < 6) continue;
+      changed += 1;
+      let best = Math.min(9, still * 0.6);
+      let supported = false;
+      for (let dy = Math.max(-3, 1 - y); dy <= Math.min(3, SCAN_H - 2 - y); dy += 1) {
+        for (let dx = Math.max(-4, 1 - x); dx <= Math.min(4, SCAN_W - 2 - x); dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const candidate = patch(p, p + dy * row + dx * 3);
+          if (candidate >= best) continue;
+          best = candidate;
+          supported = true;
+        }
+      }
+      if (supported) matched += 1;
+    }
+  }
+  return changed <= SCAN_W * SCAN_H * 0.07 && matched >= Math.max(4, changed * 0.2);
+}
+
 export function mcRatioScore(prev, cur, opts = {}) {
   return mcStats(prev, cur, opts).score;
 }
