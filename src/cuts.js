@@ -295,14 +295,23 @@ const TRANSLATION_RADIUS = 12;
 function supportedTranslation(prev, cur, width, height, offsets, diff, tau, stepX, stepY) {
   const row = width * 3;
   const anchors = [];
-  for (let y = 1; y < height - 1; y += stepY) {
-    for (let x = 1; x < width - 1; x += stepX) {
+  // 固定步长可能总落在字间或行间。每格内错开采样位置，避免与字距、行距同步。
+  for (let y0 = 1, iy = 0; y0 < height - 1; y0 += stepY, iy += 1) {
+    for (let x0 = 1, ix = 0; x0 < width - 1; x0 += stepX, ix += 1) {
+      const x = x0 + iy % stepX;
+      const y = y0 + ix % stepY;
+      if (x >= width - 1 || y >= height - 1) continue;
       const p = y * row + x * 3;
       // 静止工具栏和纯色背景能偶然对上很多位移，不能用它们投票。
       if (diff(prev, cur, p, p) <= tau) continue;
-      if (diff(prev, prev, p, p + 3) <= tau && diff(prev, prev, p, p + row) <= tau) continue;
+      // 1 px 反向滚动时，笔画边缘可能只在左侧或上方。匹配也要检查同一侧。
+      let sign = 1;
+      if (diff(prev, prev, p, p + 3) <= tau && diff(prev, prev, p, p + row) <= tau) {
+        if (diff(prev, prev, p, p - 3) <= tau && diff(prev, prev, p, p - row) <= tau) continue;
+        sign = -1;
+      }
       const quadrant = (x >= width / 2 ? 1 : 0) + (y >= height / 2 ? 2 : 0);
-      anchors.push({ x, y, p, quadrant });
+      anchors.push({ x, y, p, quadrant, sign });
     }
   }
   const minMatches = Math.max(12, Math.ceil(anchors.length * 0.45));
@@ -310,21 +319,23 @@ function supportedTranslation(prev, cur, width, height, offsets, diff, tau, step
 
   const candidates = [];
   let best = null;
-  for (const { dx, dy } of offsets) {
+  // 即使余下的点全匹配，失败超过总数的两成也达不到 80% 的重叠区门槛。
+  const maxMisses = Math.floor(anchors.length / 5);
+  candidateLoop: for (const { dx, dy } of offsets) {
     const offset = dy * row + dx * 3;
     let matches = 0;
     let overlap = 0;
     let quadrants = 0;
-    for (const { x, y, p, quadrant } of anchors) {
-      if (x + dx < 0 || x + dx >= width - 1 || y + dy < 0 || y + dy >= height - 1) continue;
+    for (const { x, y, p, quadrant, sign } of anchors) {
+      if (x + dx < 1 || x + dx >= width - 1 || y + dy < 1 || y + dy >= height - 1) continue;
       overlap += 1;
       const shifted = p + offset;
       if (diff(prev, cur, p, shifted) <= tau
-        && diff(prev, cur, p + 3, shifted + 3) <= tau
-        && diff(prev, cur, p + row, shifted + row) <= tau) {
+        && diff(prev, cur, p + sign * 3, shifted + sign * 3) <= tau
+        && diff(prev, cur, p + sign * row, shifted + sign * row) <= tau) {
         matches += 1;
         quadrants |= 1 << quadrant;
-      }
+      } else if (overlap - matches > maxMisses) continue candidateLoop;
     }
     // 至少三个象限要有对应，防止只移动一个局部物件就把真切镜压掉。
     const remaining = quadrants & (quadrants - 1);
@@ -356,11 +367,11 @@ export function estimateTranslation(prev, cur, tau = 15) {
 function* scrollOffsets(width, height) {
   const maxX = Math.floor(TRANSLATION_RADIUS * width / SCAN_W);
   const maxY = Math.floor(TRANSLATION_RADIUS * height / SCAN_H);
-  for (let x = Math.max(2, Math.floor(width / SCAN_W)); x <= maxX; x += 1) {
+  for (let x = 1; x <= maxX; x += 1) {
     yield { dx: x, dy: 0 };
     yield { dx: -x, dy: 0 };
   }
-  for (let y = Math.max(2, Math.floor(height / SCAN_H)); y <= maxY; y += 1) {
+  for (let y = 1; y <= maxY; y += 1) {
     yield { dx: 0, dy: y };
     yield { dx: 0, dy: -y };
   }
