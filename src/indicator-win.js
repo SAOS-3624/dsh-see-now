@@ -8,6 +8,7 @@
  * 三件事这个模块负责：
  *   1. 几何：region 本来就是物理像素 → 四边沿矩形外沿摆放（不缩放，见 physicalRect）；
  *   2. 进程：拉起 `indicator-win.py`，拿到它报的 dpi/scale/四条边；
+ *      全屏模式下它按屏幕物理尺寸自算 `inset`（四边各缩进多少），JS 拿这个数去裁图；
  *   3. 诚实：拿不到 DPI、或者检测到多屏时**不画**，并给出原因 —— 画歪比不画更糟。
  */
 
@@ -85,19 +86,29 @@ export function indicatorWinState() {
  * @param {(s:string)=>void} [o.log]
  */
 export async function startIndicatorWin({
-  region, pythonPath = 'python', edge = EDGE_WIN, timeoutMs = 6000, log = () => {},
+  region, fullscreen = false, pythonPath = 'python', edge = EDGE_WIN, timeoutMs = 6000, log = () => {},
 } = {}) {
   if (proc && meta) return { ok: true, ...meta };
-  if (!region || !(Number(region.w) > 0) || !(Number(region.h) > 0)) {
+  if (!fullscreen && (!region || !(Number(region.w) > 0) || !(Number(region.h) > 0))) {
     return { ok: false, reason: 'no-region' };
   }
+
+  /**
+   * 全屏模式（`fullscreen: true`）：**屏幕边缘之外没有"外面"可画**，所以反过来——
+   * 抓中间那块（四边各缩进 `edge`），把四条边画进被裁掉的边带里（由 `captureArgs`
+   * 的 `crop=iw-2e:ih-2e:e:e` 实现）。几何由 python 按主屏物理尺寸自己算，JS 只拿它
+   * 报回来的 `inset` 去裁图 —— 两边同一个数，才不会"画了没裁/裁了没画"。
+   */
+  const geo = fullscreen
+    ? ['--fullscreen']
+    : ['--x', String(region.x), '--y', String(region.y),
+        '--w', String(region.w), '--h', String(region.h)];
 
   return new Promise((resolve) => {
     let settled = false;
     let stderr = '';
     const child = spawn(pythonPath, [SCRIPT,
-      '--x', String(region.x), '--y', String(region.y),
-      '--w', String(region.w), '--h', String(region.h),
+      ...geo,
       // 宿主没了就自己退；再叠一层硬超时，绝不留一个永远置顶的框
       '--edge', String(edge), '--timeout', '7200',
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -143,9 +154,13 @@ export async function startIndicatorWin({
         rect: info.rect ?? null,
         bars: Array.isArray(info.bars) ? info.bars : [],
         edge: Number(edge) || EDGE_WIN,
+        fullscreen: Boolean(info.fullscreen),
+        inset: Number(info.inset) || 0,
+        screen: info.screen ?? null,
       };
       log(`[indicator-win] 起来了：物理 ${meta.rect.w}×${meta.rect.h} @${meta.scale}x，`
-        + `四条边各 ${meta.edge}px（画在采集区外面，不进帧）`);
+        + `四条边各 ${meta.edge}px（画在采集区外面，不进帧）`
+        + (meta.fullscreen ? `；全屏：四边各缩进 ${meta.inset}px 后裁掉` : ''));
       finish({ ok: true, ...meta });
     });
 

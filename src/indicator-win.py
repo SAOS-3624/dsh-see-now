@@ -93,18 +93,36 @@ def make_click_through(win):
         pass  # 点击穿透失败只是"框挡鼠标"，不影响采集
 
 
+def screen_size():
+    """主屏物理尺寸（DPI aware 进程里 GetSystemMetrics 给的就是物理像素）。"""
+    u = ctypes.windll.user32
+    return int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1))
+
+
 def main():
     dpi_aware()
 
-    x = arg("--x", 0)
-    y = arg("--y", 0)
-    w = arg("--w", 0)
-    h = arg("--h", 0)
+    fullscreen = "--fullscreen" in sys.argv
     edge = arg("--edge", 26)
     timeout = arg("--timeout", 3600)
-    if w <= 0 or h <= 0:
-        print(json.dumps({"ready": False, "reason": "empty-rect"}))
-        return
+
+    if fullscreen:
+        # 全屏模式：屏幕边缘之外没有"外面"可画，所以反过来 —— 采集中间那块
+        # （四边各缩进 edge），四条边落在被裁掉的边带里。**裁剪由 captureArgs 做**
+        # （`crop=iw-2e:ih-2e:e:e` 排在 scale 前面），这里只负责把边画在那条带子中。
+        sw, sh = screen_size()
+        if sw <= edge * 2 or sh <= edge * 2:
+            print(json.dumps({"ready": False, "reason": "screen-too-small"}))
+            return
+        x, y, w, h = edge, edge, sw - edge * 2, sh - edge * 2
+    else:
+        x = arg("--x", 0)
+        y = arg("--y", 0)
+        w = arg("--w", 0)
+        h = arg("--h", 0)
+        if w <= 0 or h <= 0:
+            print(json.dumps({"ready": False, "reason": "empty-rect"}))
+            return
 
     dpi = system_dpi()
     scale = dpi / 96.0
@@ -142,12 +160,18 @@ def main():
         make_click_through(win)
         wins.append(win)
 
-    print(json.dumps({
+    info = {
         "ready": True, "dpi": dpi, "scale": scale,
         "monitors": monitor_count(),
         "rect": {"x": px, "y": py, "w": pw, "h": ph},
         "bars": bars,
-    }), flush=True)
+    }
+    if fullscreen:
+        sw, sh = screen_size()
+        info["fullscreen"] = True
+        info["inset"] = edge
+        info["screen"] = {"w": sw, "h": sh}
+    print(json.dumps(info), flush=True)
 
     def quit_soon(*_):
         try:

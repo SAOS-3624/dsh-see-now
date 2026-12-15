@@ -273,6 +273,19 @@ export function captureArgs({
     const r = source.region;
     filters.push(`crop=${r.w}:${r.h}:${r.x}:${r.y}`);
   }
+  /**
+   * Windows 全屏 + 指示框（issue #77）：四边各缩进 `inset` 物理像素再缩放。
+   *
+   * 屏幕边缘之外没有"外面"可画框，所以反过来 —— 四条边画在屏幕最外那圈边带里
+   * （`indicator-win.py --fullscreen`），这里把那圈**裁掉**，框就进不了帧。
+   * `inset` 由同一个进程报回来，两边同一个数；没指示框时这个字段不存在，
+   * 参数与以前**逐字节相同**（不影响任何人的既有画面）。
+   */
+  if (source?.kind === 'screen' && platform === 'win32' && !source?.region
+    && Number(source?.inset) > 0) {
+    const inset = Math.trunc(Number(source.inset));
+    filters.push(`crop=iw-${inset * 2}:ih-${inset * 2}:${inset}:${inset}`);
+  }
   // 缩放算法固定 area：缩到拼图格子这个倍数时，area 与 bicubic 视觉无差但快一半（实测见 scan.js）
   filters.push(`scale=${width}:${height}:flags=area`);
   args.push('-vf', filters.join(','));

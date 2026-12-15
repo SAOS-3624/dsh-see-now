@@ -60,3 +60,36 @@ test('barsAround: 负坐标（副屏在左侧）也能算，且仍不相交', ()
     assert.equal(overlaps(b, rect), false, `${b.side} 压进采集区`);
   }
 });
+
+/* ---------------------------------------------------------------- 全屏模式裁剪（#77） */
+
+test('全屏 + inset：crop 排在 scale 前，参数按物理像素算', async () => {
+  const { captureArgs } = await import('../src/capture.js');
+  const args = captureArgs({
+    source: { kind: 'screen', inset: 26 }, width: 800, height: 450, fps: 12,
+    ffmpegPath: 'ffmpeg', engine: 'gdigrab', platform: 'win32',
+  });
+  const vf = args[args.indexOf('-vf') + 1];
+  assert.match(vf, /crop=iw-52:ih-52:26:26,scale=800:450/,
+    `裁剪必须缩进 26px 且排在 scale 前面，实际：${vf}`);
+});
+
+test('全屏 + 无 inset：参数里没有 crop（不影响既有全屏采集）', async () => {
+  const { captureArgs } = await import('../src/capture.js');
+  const args = captureArgs({
+    source: { kind: 'screen' }, width: 800, height: 450, fps: 12,
+    ffmpegPath: 'ffmpeg', engine: 'gdigrab', platform: 'win32',
+  });
+  const vf = args[args.indexOf('-vf') + 1];
+  assert.equal(vf.includes('crop='), false, `不该有 crop：${vf}`);
+});
+
+test('区域源带 inset 也不裁：框在采集矩形外沿，裁了反而丢画面', async () => {
+  const { captureArgs } = await import('../src/capture.js');
+  const args = captureArgs({
+    source: { kind: 'screen', inset: 26, region: { x: 10, y: 10, w: 200, h: 100 } },
+    width: 800, height: 450, fps: 12, ffmpegPath: 'ffmpeg', engine: 'gdigrab', platform: 'win32',
+  });
+  const vf = args[args.indexOf('-vf') + 1];
+  assert.equal(vf.includes('crop='), false, `区域源不该被裁：${vf}`);
+});

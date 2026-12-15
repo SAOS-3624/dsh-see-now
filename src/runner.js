@@ -791,12 +791,26 @@ export function createRunner({
      * region 是逻辑像素、ddagrab 是物理像素，差一个 dpi/96（150% 就是 1.5）。
      * 多屏 / 拿不到 DPI 时它自己拒绝并给原因 —— 画歪比不画更糟。
      */
-    if (!portal && process.platform === 'win32' && s.region
+    if (!portal && process.platform === 'win32'
       && process.env.SEE_NOW_INDICATOR !== '0') {
-      const ind = await startIndicatorWin({
-        region: s.region, pythonPath: resolvePython(), log,
-      });
-      if (!ind.ok) log(`区域标识没画（采集照旧）：${ind.reason}`);
+      if (s.region) {
+        // 区域模式：框画在采集矩形**外沿**，不用裁图
+        const ind = await startIndicatorWin({
+          region: s.region, pythonPath: resolvePython(), log,
+        });
+        if (!ind.ok) log(`区域标识没画（采集照旧）：${ind.reason}`);
+      } else if (s.kind === 'screen') {
+        /**
+         * 全屏模式（issue #77）：屏幕边缘之外没有"外面"，所以四边各缩进 `inset`
+         * 再抓 + 把四条边画进被裁掉的边带里。`s.inset` 交给 `captureArgs` 的 crop ——
+         * 没起来（或 `ind.ok` 失败）就原样全屏，**宁可不画也不画进帧里**。
+         */
+        const ind = await startIndicatorWin({
+          fullscreen: true, pythonPath: resolvePython(), log,
+        });
+        if (ind.ok && ind.inset > 0) s.inset = ind.inset;
+        else log(`全屏标识没画（采集照旧）：${ind.reason ?? 'inset=0'}`);
+      }
     }
 
     /**
