@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed — 陪看窗只镜像当前陪看会话的助手正文（合 PR #89）
+
+`session/event` 钩子对所有会话都调 `mirrorAssistantText()`，只要悬浮窗开着，同一进程里其他会话
+（并发任务、子代理）的助手正文也会写进 `chat.jsonl`，陪看窗里冒出无关进度。
+
+- 只镜像常驻循环绑定的会话（`loop.state().session`）的 `assistant/message`；`lastSessionId` 仍更新，
+  但不再决定正文回显。与 #69「用户在会话里说话 = 人在」同一套会话归属规则；
+- 没有陪看循环（例如有限、非实时的文件回放）时没有会话归属，暂不回显正文；
+- 新增 `test/mirror-session.test.mjs`：A 会话正文进窗、B 会话正文不进窗（旧代码两条都进）。
+
 ## [0.4.2] - 2026-12-08
 
 Linux Portal 这条链路修了一轮（**#84，CARROT-1122**）。在 KDE Plasma 6.8.3 / Wayland /
