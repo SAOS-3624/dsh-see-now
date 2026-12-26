@@ -921,8 +921,10 @@ async function registerAll(ctx) {
    * 记录本来就该是完整的：窗开着的时候，把这一轮的正文追加进 `chat.jsonl`
    * （**不朗读** —— 只有 `say` 才念，这条只是留痕）。
    *
-   * 三条护栏：
+   * 四条护栏：
    *   - 窗没开着就不写：没人在看，写了只是让文件长胖；
+   *   - 只写当前陪看循环绑定的会话：同一进程里别的会话只是共享同一扇窗，
+   *     它们的正文（并发任务、子代理）不该串进来；
    *   - `say` 已经进过窗的（正文包含那句 say）就跳过，不然用户会看到同一句两遍；
    *   - 超长截断到 600 字：小窗是气泡流，不是终端。
    */
@@ -950,7 +952,9 @@ async function registerAll(ctx) {
       const off = ctx.on('session/event', (session, event) => {
         const id = session?.header?.id ?? session?.id;
         if (id) lastSessionId = id;
-        mirrorAssistantText(event);
+        // 只镜像当前陪看会话的正文；同一进程里别的会话只是共享这扇窗，
+        // 它们的助手回复不该出现在陪看窗里。
+        if (id && id === loop?.state?.().session) mirrorAssistantText(event);
         /**
          * **用户在会话里说话 = 人在**（#69）。
          *
