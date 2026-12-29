@@ -36,11 +36,14 @@
 const IMAGE_CARRYING = new Set(['user/message', 'tool/result']);
 
 /**
- * 本插件自己出的图的显示名：`see-now-<ts>.png` / `see-now-motion-<ts>-<n>.png`
- * （见 `src/index.js` 的 `attachAndReturn`）。改命名规则时这里必须一起改；
- * 更稳的一层是同进程交付时记下的 `attachmentId`（`rememberOwnedImages`）。
+ * 本插件自己出的图的显示名：`see-now-<ts>.png` / `see-now-<ts>-<k>.png` /
+ * `see-now-motion-<ts>-<n>.png`（见 `src/index.js` 的 `attachAndReturn`）。
+ * 只认数字时间戳（加可选序号），不能写成 `see-now-*.png` 通配 —— 用户自己上传的
+ * 文件恰好叫 `see-now-notes.png` 时不能被当成插件出的图省掉。
+ * 改命名规则时这里必须一起改；更稳的一层是同进程交付时记下的 `attachmentId`
+ * （`rememberOwnedImages`）。
  */
-const OWN_IMAGE_NAME = /^see-now-(?:motion-)?[^/\\]+\.png$/i;
+const OWN_IMAGE_NAME = /^see-now-(?:motion-)?\d+(?:-\d+)?\.png$/i;
 
 /** 同进程里由本插件提交过、确认属于本插件的附件 id（重启后靠名字兜底）。 */
 const ownedIds = new Set();

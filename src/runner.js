@@ -831,7 +831,6 @@ export function createRunner({
         quality = wantQuality;
         source = s;
         lastSource = s;
-        runOpts = { ...opts };
         startedAt = Date.now();
         frames = 0;
         lastError = null;
@@ -848,6 +847,12 @@ export function createRunner({
     };
     const onStderr = (s2) => { if (process.env.DSH_SEE_NOW_DEBUG) log(s2.trim()); };
     sink = p;
+    // 走到这里（旧 run 仍在）说明 reuse 热切换失败或调用方要求 restart；
+    // 不先停掉旧进程，它会继续跑并把帧灌进新管线（sink 已指向新 p），形成幽灵源。
+    if (run) {
+      try { run.stop?.(); } catch { /* 已经退了 */ }
+      run = null;
+    }
     run = portal
       ? spawnPortalFrames({
           width: p.constants.width,
@@ -1217,9 +1222,17 @@ export function createRunner({
          * "没看成"。用户看到的是"第一次能看，第二次就不行了"。
          */
         const stopped = Boolean(pipeline) && !running;
+        /**
+         * 显式换了**源**（文件 A → 文件 B、屏幕 ↔ 文件、换设备）也必须重开：
+         * 以前只看 quality / opts / region，源变了会被静默忽略 —— 用户说"看这个视频"，
+         * 画面却一直是上一个源。只比源的标识字段，region / 清晰度各有自己的判断。
+         */
+        const srcKey = (x) => (x
+          ? [x.kind ?? '', x.path ?? '', x.url ?? '', x.device ?? ''].join('\u0000') : '');
+        const srcChanged = Boolean(pipeline && src && srcKey(src) !== srcKey(prevSrc));
         // **冷启动**（手上没有管线，或采集已经停了）才 eager。换清晰度不算 —— 那条路已经用 oneShot 了。
         const cold = !pipeline || stopped;
-        const hotSwap = Boolean(pipeline && !stopped && !modeChanged
+        const hotSwap = Boolean(pipeline && !stopped && !modeChanged && !srcChanged
           && (switching || regionChanged) && run && typeof run.update === 'function');
         if (hotSwap) {
           await start({
@@ -1228,18 +1241,19 @@ export function createRunner({
             quality: q,
             reuse: true,
           });
-        } else if (!pipeline || stopped || (source?.kind !== 'rtmp' && (switching || modeChanged || regionChanged))) {
+        } else if (!pipeline || stopped || (source?.kind !== 'rtmp' && (switching || modeChanged || regionChanged || srcChanged))) {
           if (pipeline) {
             teardown(stopped ? '采集已停，重开'
-              : switching ? `换清晰度 ${quality} → ${q}`
-                : regionChanged ? 'region 变了，重开' : '换模式（逐帧 / 常规）');
+              : srcChanged ? '换了来源，重开'
+                : switching ? `换清晰度 ${quality} → ${q}`
+                  : regionChanged ? 'region 变了，重开' : '换模式（逐帧 / 常规）');
           }
           if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
           await start({
             src: src ?? prevSrc ?? { kind: 'screen' },
-            // 只有**换清晰度**才 oneShot：那一下缓冲区刚被扔掉，等攒满一张就等于白等一整个窗口。
+            // 只有**换清晰度/换来源**才 oneShot：那一下缓冲区刚被扔掉，等攒满一张就等于白等一整个窗口。
             // 普通的第一次 watch 不 oneShot —— 模型要的是"这 20 秒"，不是"此刻"。
-            opts: { ...opts, oneShot: switching },
+            opts: { ...opts, oneShot: switching || srcChanged },
             quality: q,
           });
         } else if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }

@@ -249,6 +249,11 @@ export function tuningPath(env = process.env) {
 }
 
 const clampInt = (value, min, max, fallback) => {
+  // 只收数字或非空数字字符串。`Number(null)` / `Number('')` / `Number(false)` 都是 0，
+  // 不拦住的话面板清空输入框（JSON 里是 null）会被静默当成 0 —— 比如把「空闲收工」
+  // 或「省略触发线」直接关掉，而不是报校验错误。
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+  if (typeof value === 'string' && value.trim() === '') return fallback;
   const n = Number(value);
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
 };
@@ -390,6 +395,9 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
     warnings.push(`imageTrigger 必须是 0–2000 的整数（0 = 关闭），已用默认 ${TUNING_DEFAULTS.imageTrigger}`);
   }
   let imageKeep = clampInt(raw.imageKeep, 0, 2000, TUNING_DEFAULTS.imageKeep);
+  if (raw.imageKeep !== undefined && Number(raw.imageKeep) !== imageKeep) {
+    warnings.push(`imageKeep 必须是 0–2000 的整数，已用默认 ${TUNING_DEFAULTS.imageKeep}`);
+  }
 
   /**
    * `keep >= trigger` 是**没意义**的配置：一触发就想省，结果发现不用省。
@@ -534,8 +542,10 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
   // 裁切预算：0–0.9 的小数。写 1 或 30 这种（把百分比当小数写）要报出来，别静默取默认
   let maxCrop = TUNING_DEFAULTS.maxCrop;
   if (raw.maxCrop !== undefined) {
+    const rawOk = typeof raw.maxCrop === 'number'
+      || (typeof raw.maxCrop === 'string' && raw.maxCrop.trim() !== '');
     const n = Number(raw.maxCrop);
-    if (Number.isFinite(n) && n >= 0 && n <= 0.9) maxCrop = n;
+    if (rawOk && Number.isFinite(n) && n >= 0 && n <= 0.9) maxCrop = n;
     else warnings.push('maxCrop 必须是 0–0.9 的小数（0.2 = 最多裁 20%），已用默认 0');
   }
 

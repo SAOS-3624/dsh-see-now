@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.1] - 2026-12-29
+
+### Fixed — 代码审计修复（窗口协议 / 换源 / 省略匹配 / 面板校验 / ASR 子进程）
+
+- **`window` action 状态滞后判断写反**：`show:true`/`show:false` 后用 `r.hidden !== hiddenForShow(wants)` 判断心跳是否跟上；以前拿布尔 show 和 hidden 直接比，方向相反，刚 show 成功仍可能提示“用户看不到任何东西”。
+- **窗口协议 `ready` 被当成启动即死**：`acceptWindowProtocol` 的 `record.ready(record)` 传了恒真对象，`openWindowOnce` 的 `Promise.race` 直接判定窗口死亡并换下一个解释器，协议窗口永远起不来；现在 ready 传 `null`、closed/failed 传错误对象，同一批报文先 ready 后 closed 时按最终状态兜底，失败时清全局 `protocol` 指针。
+- **运行中显式换源被静默忽略**：`watch` 重开条件补 `srcChanged`（kind/path/url/device），文件 A→B、屏幕↔文件会跳过 hotSwap 并按 `oneShot` 重启；`start()` 在旧 run 仍在时先 `run.stop()` 再 spawn 新进程，避免旧进程继续往新管线灌帧；`reuse` 热切换不再用带 `oneShot` 的 opts 覆盖 `runOpts`。
+- **省略匹配过宽**：`OWN_IMAGE_NAME` 收紧为 `^see-now-(?:motion-)?\d+(?:-\d+)?\.png$`，用户恰好命名为 `see-now-notes.png` 的上传图片不再被当成插件图计数/省略（同进程 `attachmentId` 兜底保留）。
+- **设置面板清空输入框被静默当成 0**：`tuning.js` 的 `clampInt` 只接受数字或非空数字字符串，`null`/`''`/`false`/`[]` 不再悄悄变成 0（会误关 `idleStopMin` / `imageTrigger` 等）；补 `imageKeep` 越界警告；`maxCrop` 同样拒绝非数字类型。
+- **ASR 子进程异步 `error` 未监听**：`ensureService` 与 `createListener.start` 补 `error` 监听，spawn 失败（ENOENT/EACCES）返回可读原因而不是触发 `uncaughtException` 打崩宿主；`createListener` 的 exit/error 闭包绑定本轮 `proc`，stop 后立刻 start 时旧进程迟到事件不再清掉新进程；新一轮重置 `pausedUntil`/`fails`/`lastError`/`liveSeen`。
+
+全量 616 项：592 pass / 0 fail / 24 skip。
+
 ## [0.5.0] - 2026-12-29
 
 ### Changed — 适配 DSH 0.4.0-rc.1：历史图片保留默认降到 20 张 / 8 张，并支持字节维与「只省自己的图」

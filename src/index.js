@@ -1748,7 +1748,9 @@ async function registerAll(ctx) {
          * 不区分的话，`show:true` 刚成功就会输出"已让悬浮窗显示出来 \n 窗口：**藏起来的**"，
          * 自相矛盾，还会顺带触发下面那条"用户现在看不到任何东西"的警告。
          */
-        const lagging = Boolean(changed?.changed) && r.hidden !== (wants === true);
+        // 写的是"想让它可见/隐藏"，r.hidden 是窗口自报的事实：两者不一致才算还没跟上。
+        // `hiddenForShow(wants)` = 期望落盘后的 hidden，拿它比而不是拿 `wants` 比（方向相反）。
+        const lagging = Boolean(changed?.changed) && r.hidden !== hiddenForShow(wants);
         const head = wants === null
           ? '悬浮窗现在是这样：'
           : wants

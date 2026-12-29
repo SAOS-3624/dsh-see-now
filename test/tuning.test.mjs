@@ -156,3 +156,26 @@ test('tierThresholds：不是数组 / 长度不对都只报一句，不抛', () 
   const b = readTuning({ env: ENV, readFile: readJson({ tierThresholds: [0.3, 0.6] }) });
   assert.ok(b.warnings.some((w) => w.includes('现在是 2 个')), b.warnings.join('；'));
 });
+
+
+test('数值字段不接受 null / 空串 / 布尔 / 数组（不能静默当 0）', () => {
+  for (const [key, def] of [['idleStopMin', 3], ['imageTrigger', 20], ['imageKeep', 8],
+    ['imageTriggerMB', 16], ['imageKeepMB', 8], ['maxCrop', 0]]) {
+    for (const bad of [null, '', '   ', false, []]) {
+      const t = readTuning({ env: ENV, readFile: readJson({ [key]: bad }) });
+      assert.equal(t[key], def, `${key}=${JSON.stringify(bad)} 不能当 0`);
+      assert.ok(t.warnings.some((w) => w.includes(key)), `${key}=${JSON.stringify(bad)} 要留警告`);
+    }
+  }
+  // 合法的数字字符串仍然接受（手改 JSON 常见）
+  const ok = readTuning({ env: ENV, readFile: readJson({ idleStopMin: '5', imageTriggerMB: '24' }) });
+  assert.equal(ok.idleStopMin, 5);
+  assert.equal(ok.imageTriggerMB, 24);
+  assert.deepEqual(ok.warnings, []);
+});
+
+test('imageKeep 越界要留警告，不能静默退回默认', () => {
+  const t = readTuning({ env: ENV, readFile: readJson({ imageKeep: 99999 }) });
+  assert.equal(t.imageKeep, TUNING_DEFAULTS.imageKeep);
+  assert.ok(t.warnings.some((w) => w.includes('imageKeep')), t.warnings.join('；'));
+});

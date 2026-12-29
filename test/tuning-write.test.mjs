@@ -147,3 +147,14 @@ test('写盘失败 → 报出是哪一步，不静默', () => {
   assert.match(r.rejected[0], /失败/);
   assert.match(r.rejected[0], /EACCES/);
 });
+
+
+test('提交 null / 空串数值 → 拒写，不能静默写成 0 或默认值', () => {
+  for (const patch of [{ idleStopMin: null }, { imageTrigger: null }, { imageKeep: null },
+    { imageTriggerMB: null }, { imageKeepMB: null }]) {
+    const fs = memFs();
+    const r = writeTuning(patch, opts(fs));
+    assert.equal(r.ok, false, `${JSON.stringify(patch)} 应被拒：${JSON.stringify(r)}`);
+    assert.equal(fs.files.has(PATH), false, `拒写不该建文件：${JSON.stringify(patch)}`);
+  }
+});

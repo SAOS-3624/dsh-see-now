@@ -225,3 +225,13 @@ test('写 asr.json 时 manage 原样保留 —— 那是另一个插件拉起服
   assert.deepEqual(asrStored().manage, { idleMs: 5000 });
   assert.equal(asrStored().baseUrl, 'http://127.0.0.1:8000/v1');
 });
+
+
+test('POST /config 提交 null 数值（面板清空输入框）→ 拒写，不能当成 0', async () => {
+  const before = stored();
+  const { code, body } = await post({ patch: { idleStopMin: null, imageTrigger: null } });
+  assert.equal(code, 200);
+  assert.equal(body.ok, false, JSON.stringify(body));
+  assert.ok((body.rejected ?? []).length >= 1);
+  assert.deepEqual(stored(), before, '拒写不该改文件');
+});

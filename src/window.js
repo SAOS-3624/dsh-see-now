@@ -524,10 +524,13 @@ export function acceptWindowProtocol(record, line) {
   if (message?.version !== PROTOCOL_VERSION || typeof message.state !== 'string') return;
   record.state = message.state;
   record.reason = typeof message.reason === 'string' ? message.reason : null;
-  if (message.state === 'ready') record.ready(record);
+  // `ready` 回调的入参就是「waitExit 视角下的死讯」：null = 活着，对象 = 已退出/已关闭。
+  // 以前传的是 record 本身（恒 truthy），于是窗口一发 ready 就被 openWindowOnce 当成
+  // 「启动后立刻退出」继续换下一个解释器 —— 协议窗口永远起不来。
+  if (message.state === 'ready') record.ready?.(null);
   if (message.state === 'closed' || message.state === 'failed') {
     record.reason ??= message.state;
-    record.ready(record);
+    record.ready?.({ code: `protocol-${message.state}` });
   }
   if (message.command && COMMANDS.has(message.command)) {
     const { version, ...command } = message;
@@ -754,9 +757,16 @@ async function openWindowOnce({ force = false, log = () => {}, settleMs = 700, s
       child.once('exit', () => { record.exited = true; if (record.state === 'starting' || record.state === 'ready') record.state = 'closed'; });
       if (signal) signal.addEventListener('abort', () => closeWindow(), { once: true });
     }
-    const dead = record ? await Promise.race([waitExit(child, settleMs), new Promise((resolve) => { record.ready = resolve; })]) : await waitExit(child, settleMs);
+    const raced = record
+      ? await Promise.race([waitExit(child, settleMs), new Promise((resolve) => { record.ready = resolve; })])
+      : await waitExit(child, settleMs);
+    // 同一批 stdout 里可能先 ready 再 closed：race 先被 null 定死，这里按最终状态再兜一层。
+    const dead = raced ?? (record && (record.exited || record.state === 'closed' || record.state === 'failed')
+      ? { code: `protocol-${record.state}` } : null);
     if (dead) {
       await errClosed;
+      // 协议窗口失败要把全局指向清掉，免得后面 windowAlive/windowStatus 读到这条死记录
+      if (record && protocol === record) protocol = null;
       // code=1 且是"立刻退出"：八成是缺包。探测一次，把包名带进错误信息。
       const miss = dead.code === 1 ? missingPkgs(python) : [];
       for (const m of miss) missing.add(m);

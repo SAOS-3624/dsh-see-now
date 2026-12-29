@@ -182,6 +182,17 @@ test('本插件出图命名认 see-now-<ts>.png / see-now-motion-<ts>-<n>.png', 
   assert.equal(isOwnedImage(img(1, 100, 'storyboard-1.png')), false);
 });
 
+test('只有真实命名形状算本插件的图：用户同名文件 see-now-*.png 不能被误省', () => {
+  // 命名规则是 see-now-<数字时间戳>[-<序号>].png / see-now-motion-<ts>-<n>.png，
+  // 不能退化成 see-now-*.png 通配 —— 用户自己传的 see-now-notes.png 不是插件出的。
+  for (const name of ['see-now-notes.png', 'see-now-.png', 'see-now-motion-my.png', 'see-now-123.jpg']) {
+    assert.equal(isOwnedImage(img(1, 100, name)), false, name);
+  }
+  assert.equal(isOwnedImage(img(1, 100, 'see-now-123.png')), true);
+  assert.equal(isOwnedImage(img(1, 100, 'see-now-123-2.png')), true);
+  assert.equal(isOwnedImage(img(1, 100, 'see-now-motion-123-2.png')), true);
+});
+
 test('同进程刚交付的图按 attachmentId 记住 —— 名字不在命名空间里也认', () => {
   const odd = {
     type: 'image',

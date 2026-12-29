@@ -376,3 +376,24 @@ test('linesText：每句台词标注最接近的帧号', async () => {
   assert.match(out, /#1\s+\d{2}:\d{2}:\d{2} \/ 2\.0s\s+第一句/);
   assert.match(out, /#2\s+\d{2}:\d{2}:\d{2} \/ 12\.0s\s+第二句/);
 });
+
+
+test('createListener：python 路径不存在时 start() 返回失败，不能抛未捕获的 spawn error', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'see-listen-'));
+  try {
+    const { createListener } = await import('../src/listen.js');
+    const env = { ...process.env, DSH_HOME: home };
+    delete env.DSH_SEE_AUDIO;
+    const l = createListener({
+      ctx: null,
+      env,
+      python: join(home, 'definitely-missing-python.exe'),
+      transcriber: { kind: 'test', label: 'test', transcribe: async () => '' },
+      log: () => {},
+    });
+    const r = await l.start();
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.match(String(r.reason), /起不来|ENOENT|spawn/i);
+    assert.equal(l.state().enabled, false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

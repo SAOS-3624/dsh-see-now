@@ -419,20 +419,32 @@ export async function ensureService(cfg, { log = () => {}, waitMs = 60_000 } = {
   const env = { ...process.env };
   const idleMs = Number(cfg?.manage?.idleMs);
   if (Number.isFinite(idleMs) && idleMs > 0) env.ASR_IDLE_EXIT_S = String(idleMs / 1000);
+  let child;
   try {
     // 脚本目录当 cwd：很多服务按相对路径找模型
     const cwd = args[0] ? dirname(args[0]) : undefined;
-    const child = spawn(exe, args, {
+    child = spawn(exe, args, {
       detached: true, stdio: 'ignore', windowsHide: true, env, ...(cwd ? { cwd } : {}),
     });
     child.unref();
   } catch (e) {
     return { ok: false, reason: `起不来：${e?.message ?? e}` };
   }
+  /**
+   * spawn 的失败（ENOENT/EACCES…）是**异步 error 事件**，同步 try/catch 抓不到；
+   * 不挂 listener 会变成 uncaughtException 把整个宿主带崩。
+   */
+  let spawnErr = null;
+  const spawnFailed = new Promise((resolve) => {
+    child.once('error', (e) => { spawnErr = e; resolve(); });
+  });
+  // 之后就算 loop 已经返回了，也留个兜底 listener 防止迟到的 error 变成未捕获异常
+  child.on('error', () => {});
 
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
-    await sleep(1000);
+    await Promise.race([sleep(1000), spawnFailed]);
+    if (spawnErr) return { ok: false, reason: `起不来：${spawnErr?.message ?? spawnErr}` };
     if (await probeService(cfg.baseUrl)) return { ok: true, waitedMs: waitMs - (until - Date.now()) };
   }
   return { ok: false, reason: `等了 ${Math.round(waitMs / 1000)} 秒还没就绪` };
@@ -1084,6 +1096,11 @@ export function createListener({
     }
 
     mkdirSync(audioDir, { recursive: true });
+    // 新一轮听音会话：上一轮的转写暂停/错误不能带到这一轮
+    pausedUntil = 0;
+    fails = 0;
+    lastError = null;
+    liveSeen.clear();
     try {
       // 断句与快照参数全部透传给 Python —— 它们是"什么时候切一段"的唯一决定者
       child = spawn(python, [
@@ -1104,16 +1121,28 @@ export function createListener({
       child = null;
       return { ok: false, reason };
     }
+    // 闭包捕获这一次的进程：stop 后立刻 start 时，旧进程迟到的 exit/error 不能清掉新进程的 timer/child
+    const proc = child;
+    let spawnError = null;
+    /**
+     * spawn 失败是异步 error 事件（ENOENT 等），同步 try/catch 抓不到；不挂 listener 会
+     * uncaughtException 把宿主带崩。
+     */
+    proc.on('error', (e) => {
+      spawnError = e;
+      if (child === proc) { child = null; enabled = false; }
+    });
 
-    child.stdout?.on('data', (d) => {
+    proc.stdout?.on('data', (d) => {
       const s = String(d).trim();
       if (s) log(`[listen] ${s.slice(0, 400)}`);
     });
-    child.stderr?.on('data', (d) => {
+    proc.stderr?.on('data', (d) => {
       const s = String(d).trim();
       if (s) log(`[listen] ${s.slice(-400)}`);
     });
-    child.on('exit', (code) => {
+    proc.on('exit', (code) => {
+      if (child !== proc) return;
       const wasEnabled = enabled;
       child = null;
       enabled = false;
@@ -1138,15 +1167,18 @@ export function createListener({
             : (ev.fallback ? `设备回环（进程回环没起来：${ev.fallback}）` : '设备回环');
         } catch { /* 解析不了就保持 null，不影响可用性 */ }
         clearTimeout(t);
-        child?.stdout?.off('data', onData);
+        proc.stdout?.off('data', onData);
         resolve(true);
       };
-      child?.stdout?.on('data', onData);
-      child?.once('exit', () => { clearTimeout(t); resolve(false); });
+      proc.stdout?.on('data', onData);
+      proc.once('exit', () => { clearTimeout(t); resolve(false); });
+      proc.once('error', () => { clearTimeout(t); resolve(false); });
     });
     if (!ok) {
       stop('回环设备没打开（没有可用的 WASAPI loopback？）');
-      reason = '回环设备没打开 —— 这台机器抓不到系统输出的声音';
+      reason = spawnError
+        ? `起不来：${spawnError?.message ?? spawnError}`
+        : '回环设备没打开 —— 这台机器抓不到系统输出的声音';
       return { ok: false, reason };
     }
 
