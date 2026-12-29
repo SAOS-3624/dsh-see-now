@@ -1,6 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-29
+
+### Changed — 适配 DSH 0.4.0-rc.1：历史图片保留默认降到 20 张 / 8 张，并支持字节维与「只省自己的图」
+
+- 核对 0.4.0-rc.1 契约（`defineTool` / `saveImage` / `session/event` / `webserver` 路由与
+  `index-inject` / `speechToText` / `commands` 注册 / 斜杠命令 `invocation` / 服务键名与
+  `ctx.on` 选项）：无破坏性变化；真实 0.4 web profile 启动加载通过。全量测试在同一套 0.4
+  `dsh-tools` 下通过。
+- 与 `dsh-video-storyboard` 0.10.0 同步同一份 offload 逻辑（两处镜像）：
+  - 默认 `imageTrigger` / `imageKeep` 由 **300 / 100** 降为 **20 / 8**，新增 `imageTriggerMB`（16）/
+    `imageKeepMB`（8）字节维（0 = 该维关闭/不限），对齐 0.4 适配器单次请求 50 张 / 20 MiB 的图片预算；
+  - 只省略本插件出的图（`see-now-*.png` / `see-now-motion-*.png`，以及同进程交付时记下的
+    `attachmentId`）；用户手动上传的截图不计数、不动，同条消息的 `imageIndexes` 仍按全部图片编号；
+  - `action:"offload"` 与自动省略都按两维触发线判断，`meta.offload` 回报 `byCount` / `byBytes`；
+  - 设置面板与 `~/.dsh/see-now.json` 新增 `imageTriggerMB` / `imageKeepMB` 两个可写键。
+- 新增/镜像 `test/offload.test.mjs` 用例（用户截图保留、字节触发/字节留底、只认自己的命名）。
+
 
 ### Fixed — 陪看窗只镜像当前陪看会话的助手正文（合 PR #89）
 

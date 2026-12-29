@@ -81,19 +81,24 @@ export const TUNING_DEFAULTS = Object.freeze({
    */
   batchMaxWaitMs: 15_000,
   /**
-   * 会话里涨到多少张图就动手省（`imageTrigger`）。**0 = 关掉这个功能**。
+   * 会话里涨到多少张**本插件出的图**就动手省（`imageTrigger`）。**0 = 关掉张数这一维**。
    *
-   * 为什么不直接"一到留底数就省"：留 100 张时，第 101 张进来省 1 张、第 102 张再省 1 张 ——
+   * 为什么不直接"一到留底数就省"：留 8 张时，第 9 张进来省 1 张、第 10 张再省 1 张 ——
    * **每出一张图就改一次历史，前缀缓存每轮全量失效**，比不省还贵得多（实测口径见 offload.js）。
-   * 拆成「触发线 300 / 留底 100」后，攒 200 张才重算一次。
-   */
-  imageTrigger: 300,
-  /**
-   * 省完保留最近几张（`imageKeep`）。必须**小于** `imageTrigger`，否则一触发就白省。
+   * 拆成「触发线 20 / 留底 8」后，攒 12 张才重算一次。
    *
-   * 100 张 ≈ 2.2 万 token（一张 222 token，跟文件大小无关 —— 计费按像素不按字节）。
+   * 旧默认是 300 / 100：DSH 0.4 的模型适配器单次请求只给 50 张 / 20 MiB（pi-ai）或 20 MiB
+   * inline（DeepSeek），100 张早就撞预算了 —— 2026-12-29 起对齐到 20 / 8。
    */
-  imageKeep: 100,
+  imageTrigger: 20,
+  /**
+   * 省完保留最近几张（`imageKeep`）。**必须小于** `imageTrigger`，否则一触发就白省。
+   */
+  imageKeep: 8,
+  /** 会话里本插件出的图总字节涨到多少 MB 就动手省（0 = 关掉字节这一维）。 */
+  imageTriggerMB: 16,
+  /** 省完保留的总字节上限（MB）；0 = 字节维不限。非 0 时必须小于 `imageTriggerMB`。 */
+  imageKeepMB: 8,
   /**
    * 档位映射：这张图里每帧占多大格子。
    *
@@ -382,7 +387,7 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
   // 触发线：0 = 关掉；留底：0 = 全省（只留触发线之后新来的）
   let imageTrigger = clampInt(raw.imageTrigger, 0, 2000, TUNING_DEFAULTS.imageTrigger);
   if (raw.imageTrigger !== undefined && Number(raw.imageTrigger) !== imageTrigger) {
-    warnings.push('imageTrigger 必须是 0–2000 的整数（0 = 关闭），已用默认 300');
+    warnings.push(`imageTrigger 必须是 0–2000 的整数（0 = 关闭），已用默认 ${TUNING_DEFAULTS.imageTrigger}`);
   }
   let imageKeep = clampInt(raw.imageKeep, 0, 2000, TUNING_DEFAULTS.imageKeep);
 
@@ -394,6 +399,21 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
     const fixed = Math.max(0, imageTrigger - 1);
     warnings.push(`imageKeep（${imageKeep}）必须小于 imageTrigger（${imageTrigger}），已改为 ${fixed}`);
     imageKeep = fixed;
+  }
+
+  // 字节维（MB）：0 = 这一维关掉/不限
+  let imageTriggerMB = clampInt(raw.imageTriggerMB, 0, 1024, TUNING_DEFAULTS.imageTriggerMB);
+  if (raw.imageTriggerMB !== undefined && Number(raw.imageTriggerMB) !== imageTriggerMB) {
+    warnings.push(`imageTriggerMB 必须是 0–1024 的整数（MB，0 = 关闭），已用默认 ${TUNING_DEFAULTS.imageTriggerMB}`);
+  }
+  let imageKeepMB = clampInt(raw.imageKeepMB, 0, 1024, TUNING_DEFAULTS.imageKeepMB);
+  if (raw.imageKeepMB !== undefined && Number(raw.imageKeepMB) !== imageKeepMB) {
+    warnings.push(`imageKeepMB 必须是 0–1024 的整数（MB，0 = 不限），已用默认 ${TUNING_DEFAULTS.imageKeepMB}`);
+  }
+  if (imageTriggerMB > 0 && imageKeepMB > 0 && imageKeepMB >= imageTriggerMB) {
+    const fixed = Math.max(0, imageTriggerMB - 1);
+    warnings.push(`imageKeepMB（${imageKeepMB}）必须小于 imageTriggerMB（${imageTriggerMB}），已改为 ${fixed}`);
+    imageKeepMB = fixed;
   }
 
   let tierStyle = TUNING_DEFAULTS.tierStyle;
@@ -531,6 +551,8 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
     batchMaxWaitMs,
     imageTrigger,
     imageKeep,
+    imageTriggerMB,
+    imageKeepMB,
     idleStopMs: idleStopMin * 60 * 1000,
     tierStyle,
     tierMap,
@@ -554,7 +576,7 @@ export function readTuning({ env = process.env, readFile = readFileSync } = {}) 
 export const WRITABLE_KEYS = Object.freeze([
   'enabled',
   'maxAutonomousWakes', 'idleStopMin', 'wakeBatch', 'batchMaxWaitMs', 'fps',
-  'imageTrigger', 'imageKeep', 'tierStyle', 'tierMap',
+  'imageTrigger', 'imageKeep', 'imageTriggerMB', 'imageKeepMB', 'tierStyle', 'tierMap',
   'tierMode', 'tierCurve', 'tierThresholds',
   'defaultPace', 'speechPacing', 'scoreNormalize', 'maxCrop', 'listen',
 ]);

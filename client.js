@@ -156,12 +156,18 @@ window.__ModuleLoader__.load({
       'field.wakes': '自主唤醒上限',
       'field.wakes.hint': '你一句话都没说，它自己最多醒几次就收工。',
       'field.imageTrigger': '涨到多少张就动手省',
-      'field.imageTrigger.hint': '会话里的图涨到这个数，就把更早的一次性省略掉（省到下面那个留底数）。'
-        + '0 = 关闭这个功能。',
+      'field.imageTrigger.hint': '会话里本插件出的图（see-now-*.png，用户截图不算）涨到这个数，'
+        + '就把更早的一次性省略掉（省到下面那个留底数）。0 = 关闭张数这一维。',
       'field.imageKeep': '省完保留最近几张',
       'field.imageKeep.hint': '被省掉的图会变成一段文字：不再发给模型，磁盘上那份也能删。'
-        + '100 张约 2.2 万 token。**必须小于上面那个触发线**。'
-        + '⚠ 每省略一次，前缀缓存要全量重算一遍 —— 所以触发线和留底的差越大，重算越少。',
+        + '**必须小于上面那个触发线**。⚠ 每省略一次，前缀缓存要全量重算一遍 ——'
+        + ' 所以触发线和留底的差越大，重算越少。',
+      'field.imageTriggerMB': '总大小涨到多少 MB 就动手省',
+      'field.imageTriggerMB.hint': '只算本插件出的图。DSH 0.4 单次请求的图片预算约 20 MiB，'
+        + '默认 16 MB 留点余量。0 = 关闭字节这一维。',
+      'field.imageKeepMB': '省完保留的总大小上限（MB）',
+      'field.imageKeepMB.hint': '按张数保留后总字节还超，就从最老的再砍（永远留最新 1 张）。'
+        + '0 = 字节维不限；非 0 时必须小于上面的字节触发线。',
       'field.live': '说长句时先出半截字幕',
       'field.live.hint': '关掉的话，一句话必须等说完才显示 —— 说满十几秒的时候屏幕上一个字都没有。',
       'field.liveMin': '多长开始给半截',
@@ -291,6 +297,8 @@ window.__ModuleLoader__.load({
         maxAutonomousWakes: values.maxAutonomousWakes,
         imageTrigger: values.imageTrigger,
         imageKeep: values.imageKeep,
+        imageTriggerMB: values.imageTriggerMB,
+        imageKeepMB: values.imageKeepMB,
         idleStopMin: values.idleStopMin,
         wakeBatch: values.wakeBatch,
         defaultPace: values.defaultPace,
@@ -348,7 +356,7 @@ window.__ModuleLoader__.load({
       // 老宿主回的包只带本次提交过的键，没提交过 listen 段时它就是 undefined。
       const base = values ?? {};
       const patch = {};
-      for (const key of ['maxAutonomousWakes', 'imageTrigger', 'imageKeep', 'idleStopMin', 'wakeBatch', 'defaultPace', 'speechPacing']) {
+      for (const key of ['maxAutonomousWakes', 'imageTrigger', 'imageKeep', 'imageTriggerMB', 'imageKeepMB', 'idleStopMin', 'wakeBatch', 'defaultPace', 'speechPacing']) {
         if (draft[key] !== base[key]) patch[key] = key === 'defaultPace' || key === 'speechPacing'
           ? draft[key]
           : num(draft[key]);
@@ -857,8 +865,10 @@ window.__ModuleLoader__.load({
               ['custom', t('curve.custom')],
             ]),
             field('maxAutonomousWakes', 'field.wakes', 'field.wakes.hint', { min: 1, max: 200, step: 1 }),
-            field('imageTrigger', 'field.imageTrigger', 'field.imageTrigger.hint', { min: 0, max: 2000, step: 10 }),
-            field('imageKeep', 'field.imageKeep', 'field.imageKeep.hint', { min: 0, max: 2000, step: 10 }),
+            field('imageTrigger', 'field.imageTrigger', 'field.imageTrigger.hint', { min: 0, max: 2000, step: 1 }),
+            field('imageKeep', 'field.imageKeep', 'field.imageKeep.hint', { min: 0, max: 2000, step: 1 }),
+            field('imageTriggerMB', 'field.imageTriggerMB', 'field.imageTriggerMB.hint', { min: 0, max: 1024, step: 1 }),
+            field('imageKeepMB', 'field.imageKeepMB', 'field.imageKeepMB.hint', { min: 0, max: 1024, step: 1 }),
             field('liveMin', 'field.liveMin', 'field.liveMin.hint', { min: 0.8, max: 6, step: 0.1 }),
             field('liveStep', 'field.liveStep', 'field.liveStep.hint', { min: 0.4, max: 4, step: 0.1 }),
             field('pollMs', 'field.pollMs', 'field.pollMs.hint', { min: 50, max: 1000, step: 10 })),

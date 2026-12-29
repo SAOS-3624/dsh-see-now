@@ -95,12 +95,12 @@ export function seeNowToolSpec() {
       },
       trigger: {
         type: 'number',
-        description: 'With action:"offload": 涨到多少张图才动手省（默认 imageTrigger，出厂 300；0 = 关闭）。'
+        description: 'With action:"offload": 涨到多少张本插件出的图才动手省（默认 imageTrigger，出厂 20；0 = 关闭）。'
           + '必须大于 `keep`。',
       },
       keep: {
         type: 'number',
-        description: 'With action:"offload": 省完留最近几张（默认 imageKeep，100）。',
+        description: 'With action:"offload": 省完留最近几张（默认 imageKeep，出厂 8）。',
       },
       position: {
         type: 'number',

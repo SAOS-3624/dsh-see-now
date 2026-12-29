@@ -19,7 +19,7 @@ import { speechSubscribers, onSpeech } from './speech.js';
 import { markSpeaking } from './listen.js';
 import { startLoop, HANGUP_NOTE } from './loop.js';
 import { readTuning, writeTuning, TIER_STYLES } from './tuning.js';
-import { planOffload, planOffloadWithTrigger, applyOffload } from './offload.js';
+import { planOffload, planOffloadWithTrigger, applyOffload, rememberOwnedImages } from './offload.js';
 import { defineToolCompat } from './define-tool.js';
 import { createSettingsApi, ROUTE_PREFIX } from './settings-api.mjs';
 import { windowAlive, windowHidden, setWindowHidden, hiddenForShow, windowReport, windowLine,
@@ -130,6 +130,9 @@ export const name = 'dsh-see-now';
  * 留 40 秒给建图/交附件/模型想一想。
  */
 const MAX_BLOCK_SEC = Math.max(30, Math.floor(TOOL_TIMEOUT_MS / 1000) - 40);
+
+/** 字节换算（图片省略的 MB 配置用）。 */
+const MB = 1024 * 1024;
 
 /** 版本号：从 package.json 读，只为日志里能分清"跑的是哪一版"。读不到就 `?`。 */
 const VERSION = (() => {
@@ -494,8 +497,12 @@ async function attachAndReturn(ctx, sheets, extra = {}, { sessionId = null } = {
     `附件 ${image} 是动作补帧，四格按左上、右上、左下、右下排列（${times.map((t) => `${t.toFixed(2)}s`).join('、')}）。`).join('\n');
   // `say` 是给清单用的，不进 meta —— 那是整段话，塞进 meta 只会让返回值翻倍
   const { say: said, ...meta } = extra;
-  // 图已经交给宿主了，顺手看要不要省略老的（异步、不阻塞、失败只记日志）
-  try { afterDelivery?.(sessionId); } catch { /* 省略绝不能影响这一张图的交付 */ }
+  // 图已经交给宿主了：先记下这几张是本插件出的（重启后靠 see-now-*.png 名字兜底），
+  // 再顺手看要不要省略老的（异步、不阻塞、失败只记日志）
+  try {
+    rememberOwnedImages(refs);
+    afterDelivery?.(sessionId);
+  } catch { /* 省略绝不能影响这一张图的交付 */ }
   const first = list[0];
   const last = list[list.length - 1];
   return {
@@ -768,14 +775,25 @@ async function registerAll(ctx) {
   async function runOffload(limits, { silent = false, sessionId = null } = {}) {
     const trigger = Number.isFinite(limits?.trigger) && limits.trigger >= 0 ? Math.floor(limits.trigger) : tuning.imageTrigger;
     const keep = Number.isFinite(limits?.keep) && limits.keep >= 0 ? Math.floor(limits.keep) : tuning.imageKeep;
-    if (trigger === 0) {
-      return { ok: true, text: '省略是关的（`imageTrigger` = 0）。', meta: { ok: true, offload: { trigger: 0, keep, skipped: 'disabled' } } };
+    const triggerBytes = Number.isFinite(limits?.triggerBytes) && limits.triggerBytes >= 0
+      ? Math.floor(limits.triggerBytes) : tuning.imageTriggerMB * MB;
+    const keepBytes = Number.isFinite(limits?.keepBytes) && limits.keepBytes >= 0
+      ? Math.floor(limits.keepBytes) : tuning.imageKeepMB * MB;
+    if (!trigger && !triggerBytes) {
+      return { ok: true, text: '省略是关的（`imageTrigger` 和 `imageTriggerMB` 都为 0）。', meta: { ok: true, offload: { trigger: 0, keep, triggerBytes: 0, keepBytes, skipped: 'disabled' } } };
     }
-    if (keep >= trigger) {
+    if (trigger > 0 && keep >= trigger) {
       return {
         ok: false,
         text: `配置不对：留底（${keep} 张）必须小于触发线（${trigger} 张），否则一触发就白省。`,
         meta: { ok: false, offload: { trigger, keep, reason: 'keep>=trigger' } },
+      };
+    }
+    if (triggerBytes > 0 && keepBytes > 0 && keepBytes >= triggerBytes) {
+      return {
+        ok: false,
+        text: `配置不对：留底体积（${Math.round(keepBytes / MB)} MB）必须小于字节触发线（${Math.round(triggerBytes / MB)} MB），否则一触发就白省。`,
+        meta: { ok: false, offload: { triggerBytes, keepBytes, reason: 'keepBytes>=triggerBytes' } },
       };
     }
 
@@ -814,13 +832,17 @@ async function registerAll(ctx) {
       return { ok: false, text: '这个宿主版本读不到会话日志（`snapshotEvents` 没了），省略做不了。', meta: { ok: false, offload: { reason: 'no-events' } } };
     }
 
-    // 涨到触发线才动手，一次省到只剩 keep 张
-    const { triggered, plan } = planOffloadWithTrigger(events, { trigger, keep });
+    // 涨到触发线（张数或字节）才动手，一次省到只留 keep 张 / keepBytes 字节（只算本插件出的图）
+    const { triggered, plan, byCount, byBytes } = planOffloadWithTrigger(events, {
+      trigger, keep, triggerBytes, keepBytes,
+    });
     if (!triggered) {
       return {
         ok: true,
-        text: `不用省略：历史里 ${plan.total} 张，还没到 ${trigger} 张的触发线（到线会一次省到 ${keep} 张）。`,
-        meta: { ok: true, offload: { ...plan, trigger, target: keep, applied: false } },
+        text: `不用省略：历史里本插件的图 ${plan.total} 张 / ${(plan.totalBytes / MB).toFixed(1)} MB，`
+          + `还没到触发线（${trigger ? `${trigger} 张` : '张数关'} / ${triggerBytes ? `${(triggerBytes / MB).toFixed(0)} MB` : '字节关'}；`
+          + `到线会一次省到 ${keep} 张 / ${keepBytes ? `${(keepBytes / MB).toFixed(0)} MB` : '不限字节'}）。`,
+        meta: { ok: true, offload: { ...plan, trigger, target: keep, triggerBytes, targetBytes: keepBytes, applied: false, byCount, byBytes } },
       };
     }
 
@@ -857,7 +879,7 @@ async function registerAll(ctx) {
   const OFFLOAD_THROTTLE_MS = 30_000;
   const lastOffloadCheck = new Map();
   function maybeAutoOffload(sessionId = null) {
-    if (!tuning.imageTrigger) return;
+    if (!tuning.imageTrigger && !tuning.imageTriggerMB) return;
     const sid = sessionId ?? lastCallerSessionId ?? lastSessionId;
     const now = Date.now();
     if (now - (lastOffloadCheck.get(sid) ?? 0) < OFFLOAD_THROTTLE_MS) return;
@@ -866,7 +888,12 @@ async function registerAll(ctx) {
     }
     lastOffloadCheck.set(sid, now);
     setTimeout(() => {
-      void runOffload({ trigger: tuning.imageTrigger, keep: tuning.imageKeep }, { silent: true, sessionId: sid });
+      void runOffload({
+        trigger: tuning.imageTrigger,
+        keep: tuning.imageKeep,
+        triggerBytes: tuning.imageTriggerMB * MB,
+        keepBytes: tuning.imageKeepMB * MB,
+      }, { silent: true, sessionId: sid });
     }, 0);
   }
   afterDelivery = maybeAutoOffload;
